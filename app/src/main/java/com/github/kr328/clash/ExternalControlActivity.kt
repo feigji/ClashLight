@@ -79,17 +79,20 @@ class ExternalControlActivity : Activity(), CoroutineScope by MainScope() {
     }
 
     private fun isClashRunning(): Boolean {
-        return StatusClient(this).currentProfile() != null
+        return StatusClient(this).runningStatus() != null
     }
 
     private fun startClash() {
-//        if (currentProfile == null) {
-//            Toast.makeText(this, R.string.no_profile_selected, Toast.LENGTH_LONG).show()
-//            return
-//        }
         val vpnRequest = startClashService()
         if (vpnRequest != null) {
-            Toast.makeText(this, R.string.unable_to_start_vpn, Toast.LENGTH_LONG).show()
+            startActivity(
+                Intent(this, VpnPermissionActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+                        Intent.FLAG_ACTIVITY_NO_HISTORY or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
+                )
+            )
             return
         }
         Toast.makeText(this, R.string.external_control_started, Toast.LENGTH_LONG).show()
