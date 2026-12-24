@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,18 +47,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
+import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
 import com.github.kr328.clash.ui.theme.LocalClashPalette
 
 @Composable
 fun RulesScreen(
     state: ClashUiState,
-    onBack: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
+    onBack: (() -> Unit)?,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val summary = state.rulesSummary
-    var query by remember { mutableStateOf("") }
-    var selectedTarget by remember { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedTarget by rememberSaveable { mutableStateOf<String?>(null) }
 
     val filteredRules = remember(summary.rules, query, selectedTarget) {
         summary.rules.filter { rule ->
@@ -76,134 +83,147 @@ fun RulesScreen(
     ) {
         ClashTopBar(title = "规则", onBack = onBack)
 
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = palette.accent.copy(alpha = 0.1f),
+        ClashAdaptiveContainer(
+            maxWidth = layout.listMaxWidth,
+            modifier = Modifier.weight(1f),
         ) {
-            Text(
-                text = "阶段 1 展示当前激活配置解析的静态规则（共 ${summary.rules.size} 条，规则集 ${summary.ruleProviderCount} 组）；阶段 2 将通过薄桥接接入内核实时规则与命中计数。",
-                color = palette.textPrimary,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            )
-        }
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("搜索域名、规则类型或目标策略…", fontSize = 14.sp, color = palette.textSecondary) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(18.dp),
-                )
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = palette.card,
-                unfocusedContainerColor = palette.card,
-                focusedBorderColor = palette.accent,
-                unfocusedBorderColor = palette.cardBorder,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-        )
-
-        if (summary.topTargets.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChipPill(
-                    label = "全部 (${summary.rules.size})",
-                    selected = selectedTarget == null,
-                    onClick = { selectedTarget = null },
-                )
-                summary.topTargets.forEach { (target, count) ->
-                    FilterChipPill(
-                        label = "$target ($count)",
-                        selected = selectedTarget == target,
-                        onClick = { selectedTarget = if (selectedTarget == target) null else target },
+            Column(modifier = Modifier.fillMaxSize()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 6.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.accent.copy(alpha = 0.1f),
+                ) {
+                    Text(
+                        text = "阶段 1 展示当前激活配置解析的静态规则（共 ${summary.rules.size} 条，规则集 ${summary.ruleProviderCount} 组）；阶段 2 将通过薄桥接接入内核实时规则与命中计数。",
+                        color = palette.textPrimary,
+                        fontSize = layout.sp(13f),
+                        lineHeight = layout.sp(18f),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
-            }
-        }
 
-        if (filteredRules.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (summary.rules.isEmpty()) "当前配置未解析到静态规则列表" else "无匹配规则",
-                    color = palette.textSecondary,
-                    fontSize = 15.sp,
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("搜索域名、规则类型或目标策略…", fontSize = layout.sp(14f), color = palette.textSecondary) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = palette.card,
+                        unfocusedContainerColor = palette.card,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.cardBorder,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 6.dp),
                 )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                itemsIndexed(filteredRules, key = { idx, r -> "$idx:${r.raw}" }) { _, rule ->
-                    ClashCard(cornerRadius = 18.dp) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = palette.accent.copy(alpha = 0.12f),
+
+                if (summary.topTargets.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = layout.horizontalPadding, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChipPill(
+                            label = "全部 (${summary.rules.size})",
+                            selected = selectedTarget == null,
+                            onClick = { selectedTarget = null },
+                        )
+                        summary.topTargets.forEach { (target, count) ->
+                            FilterChipPill(
+                                label = "$target ($count)",
+                                selected = selectedTarget == target,
+                                onClick = { selectedTarget = if (selectedTarget == target) null else target },
+                            )
+                        }
+                    }
+                }
+
+                if (filteredRules.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (summary.rules.isEmpty()) "当前配置未解析到静态规则列表" else "无匹配规则",
+                            color = palette.textSecondary,
+                            fontSize = layout.sp(15f),
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding(),
+                        contentPadding = PaddingValues(
+                            start = layout.horizontalPadding,
+                            end = layout.horizontalPadding,
+                            top = 8.dp,
+                            bottom = 28.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (layout.isTabletLandscape) 10.dp else 8.dp),
+                    ) {
+                        itemsIndexed(filteredRules, key = { idx, r -> "$idx:${r.raw}" }) { _, rule ->
+                            ClashCard(cornerRadius = 18.dp) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
                                 ) {
-                                    Text(
-                                        text = rule.type,
-                                        color = palette.accent,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = palette.accent.copy(alpha = 0.12f),
+                                        ) {
+                                            Text(
+                                                text = rule.type,
+                                                color = palette.accent,
+                                                fontSize = layout.sp(11f),
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = rule.target,
+                                            color = palette.textSecondary,
+                                            fontSize = layout.sp(13f),
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (rule.payload.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = rule.payload,
+                                            color = palette.textPrimary,
+                                            fontSize = layout.sp(15f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = rule.target,
-                                    color = palette.textSecondary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (rule.payload.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = rule.payload,
-                                    color = palette.textPrimary,
-                                    fontSize = 15.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
                             }
                         }
                     }

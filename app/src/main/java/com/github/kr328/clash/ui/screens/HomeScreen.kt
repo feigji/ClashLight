@@ -34,7 +34,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -62,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +83,8 @@ import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.ClashIconBadge
 import com.github.kr328.clash.ui.components.TrafficSparkline
+import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
+import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
 import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashColors
@@ -89,6 +94,7 @@ import com.github.kr328.clash.ui.theme.LocalClashPalette
 @Composable
 fun HomeScreen(
     state: ClashUiState,
+    listState: LazyListState = rememberLazyListState(),
     onToggleClash: () -> Unit,
     onSelectMode: (TunnelState.Mode) -> Unit,
     onSelectProfile: (Profile) -> Unit,
@@ -97,112 +103,171 @@ fun HomeScreen(
     onOpenRules: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val haptic = LocalHapticFeedback.current
-    var showProfileSheet by remember { mutableStateOf(false) }
+    var showProfileSheet by rememberSaveable { mutableStateOf(false) }
 
-    LazyColumn(
+    ClashAdaptiveContainer(
+        maxWidth = layout.gridMaxWidth,
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .background(palette.canvas),
     ) {
-        item(key = "header") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(
+                start = layout.horizontalPadding,
+                end = layout.horizontalPadding,
+                top = if (layout.isTabletLandscape) 20.dp else 14.dp,
+                bottom = layout.bottomBarClearance,
+            ),
+            verticalArrangement = Arrangement.spacedBy(layout.cardSpacing),
+        ) {
+            item(key = "header") {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { showProfileSheet = true }
-                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        ClashIconBadge(
-                            icon = Icons.Rounded.FolderSpecial,
-                            backgroundColor = palette.accent,
-                            size = 32.dp,
-                            iconSize = 19.dp,
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = state.activeProfile?.name ?: "未选择配置",
-                            color = palette.textPrimary,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "切换配置",
-                            tint = palette.textSecondary,
-                            modifier = Modifier.size(22.dp),
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showProfileSheet = true }
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ClashIconBadge(
+                                icon = Icons.Rounded.FolderSpecial,
+                                backgroundColor = palette.accent,
+                                size = if (layout.isTabletLandscape) 36.dp else 32.dp,
+                                iconSize = if (layout.isTabletLandscape) 21.dp else 19.dp,
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = state.activeProfile?.name ?: "未选择配置",
+                                color = palette.textPrimary,
+                                fontSize = layout.sp(22f),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "切换配置",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        PrimaryToggleButton(
+                            isRunning = state.isRunning,
+                            isTransitioning = state.isTransitioning,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggleClash()
+                            },
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                    PrimaryToggleButton(
-                        isRunning = state.isRunning,
-                        isTransitioning = state.isTransitioning,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onToggleClash()
+                    val statusLine = buildStatusLine(state)
+                    Text(
+                        text = statusLine,
+                        color = palette.textSecondary,
+                        fontSize = layout.sp(14f),
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 2.dp),
+                    )
+                }
+            }
+
+            if (layout.isTabletLandscape) {
+                item(key = "tablet_row_primary") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(layout.cardSpacing),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            OutboundModeCard(
+                                currentMode = state.outboundMode,
+                                onSelectMode = { mode ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectMode(mode)
+                                },
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            TrafficCard(state = state)
+                        }
+                    }
+                }
+
+                item(key = "tablet_row_secondary") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(layout.cardSpacing),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            ProxiesSummaryCard(
+                                totalProxies = state.totalUniqueProxies,
+                                groupNames = state.proxyGroupNames,
+                                isRunning = state.isRunning,
+                                onClick = onOpenProxies,
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            RulesSummaryCard(
+                                state = state,
+                                onClick = onOpenRules,
+                            )
+                        }
+                    }
+                }
+            } else {
+                item(key = "outbound_mode") {
+                    OutboundModeCard(
+                        currentMode = state.outboundMode,
+                        onSelectMode = { mode ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectMode(mode)
                         },
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                item(key = "proxies_card") {
+                    ProxiesSummaryCard(
+                        totalProxies = state.totalUniqueProxies,
+                        groupNames = state.proxyGroupNames,
+                        isRunning = state.isRunning,
+                        onClick = onOpenProxies,
+                    )
+                }
 
-                val statusLine = buildStatusLine(state)
-                Text(
-                    text = statusLine,
-                    color = palette.textSecondary,
-                    fontSize = 14.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                )
+                item(key = "rules_card") {
+                    RulesSummaryCard(
+                        state = state,
+                        onClick = onOpenRules,
+                    )
+                }
+
+                item(key = "traffic_card") {
+                    TrafficCard(state = state)
+                }
             }
-        }
-
-        item(key = "outbound_mode") {
-            OutboundModeCard(
-                currentMode = state.outboundMode,
-                onSelectMode = { mode ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSelectMode(mode)
-                },
-            )
-        }
-
-        item(key = "proxies_card") {
-            ProxiesSummaryCard(
-                totalProxies = state.totalUniqueProxies,
-                groupNames = state.proxyGroupNames,
-                isRunning = state.isRunning,
-                onClick = onOpenProxies,
-            )
-        }
-
-        item(key = "rules_card") {
-            RulesSummaryCard(
-                state = state,
-                onClick = onOpenRules,
-            )
-        }
-
-        item(key = "traffic_card") {
-            TrafficCard(state = state)
         }
     }
 
@@ -435,6 +500,7 @@ private fun OutboundModeCard(
     onSelectMode: (TunnelState.Mode) -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val modes = listOf(
         Triple(TunnelState.Mode.Global, "全局", "所有流量均经由代理转发"),
         Triple(TunnelState.Mode.Rule, "规则", "按配置的规则转发流量"),
@@ -442,7 +508,7 @@ private fun OutboundModeCard(
     )
     val selectedIndex = modes.indexOfFirst { it.first == currentMode }.let { if (it < 0) 1 else it }
 
-    ClashCard(cornerRadius = 24.dp) {
+    ClashCard(cornerRadius = layout.cardCornerRadius) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -459,7 +525,7 @@ private fun OutboundModeCard(
             Text(
                 text = "出站模式",
                 color = palette.accent,
-                fontSize = 16.sp,
+                fontSize = layout.sp(16f),
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -549,8 +615,9 @@ private fun ProxiesSummaryCard(
     onClick: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
-    ClashCard(cornerRadius = 24.dp, onClick = onClick) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+    val layout = LocalClashAdaptiveLayout.current
+    ClashCard(cornerRadius = layout.cardCornerRadius, onClick = onClick) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = if (layout.isTabletLandscape) 18.dp else 16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -565,7 +632,7 @@ private fun ProxiesSummaryCard(
                 Text(
                     text = "代理",
                     color = palette.textPrimary,
-                    fontSize = 17.sp,
+                    fontSize = layout.sp(17f),
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
@@ -583,7 +650,7 @@ private fun ProxiesSummaryCard(
                 Text(
                     text = "$totalProxies",
                     color = palette.textPrimary,
-                    fontSize = 24.sp,
+                    fontSize = layout.sp(24f),
                     fontWeight = FontWeight.Bold,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
@@ -591,14 +658,14 @@ private fun ProxiesSummaryCard(
                 Text(
                     text = "个代理",
                     color = palette.textSecondary,
-                    fontSize = 14.sp,
+                    fontSize = layout.sp(14f),
                     modifier = Modifier.padding(bottom = 2.dp),
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = "${groupNames.size} 分组",
                     color = palette.textSecondary,
-                    fontSize = 14.sp,
+                    fontSize = layout.sp(14f),
                     style = TextStyle(fontFeatureSettings = "tnum"),
                     modifier = Modifier.padding(bottom = 2.dp),
                 )
@@ -614,7 +681,7 @@ private fun ProxiesSummaryCard(
             Text(
                 text = groupLine,
                 color = palette.textSecondary,
-                fontSize = 13.sp,
+                fontSize = layout.sp(13f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -628,12 +695,13 @@ private fun RulesSummaryCard(
     onClick: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val summary = state.rulesSummary
     val ruleCount = summary.rules.size
     val providerCount = summary.ruleProviderCount
 
-    ClashCard(cornerRadius = 24.dp, onClick = onClick) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+    ClashCard(cornerRadius = layout.cardCornerRadius, onClick = onClick) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = if (layout.isTabletLandscape) 18.dp else 16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -648,7 +716,7 @@ private fun RulesSummaryCard(
                 Text(
                     text = "规则",
                     color = palette.textPrimary,
-                    fontSize = 17.sp,
+                    fontSize = layout.sp(17f),
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
@@ -665,7 +733,7 @@ private fun RulesSummaryCard(
             Text(
                 text = summary.schemeName,
                 color = palette.textPrimary,
-                fontSize = 22.sp,
+                fontSize = layout.sp(22f),
                 fontWeight = FontWeight.Bold,
             )
 
@@ -681,7 +749,7 @@ private fun RulesSummaryCard(
             Text(
                 text = subtitle,
                 color = palette.textSecondary,
-                fontSize = 13.sp,
+                fontSize = layout.sp(13f),
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -693,13 +761,14 @@ private fun RulesSummaryCard(
 @Composable
 private fun TrafficCard(state: ClashUiState) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val upSpeed = TrafficFormat.formatSpeed(state.uploadSpeedBytes, state.speedUnit)
     val downSpeed = TrafficFormat.formatSpeed(state.downloadSpeedBytes, state.speedUnit)
     val upTotal = TrafficFormat.formatBytes(state.uploadTotalBytes)
     val downTotal = TrafficFormat.formatBytes(state.downloadTotalBytes)
 
-    ClashCard(cornerRadius = 24.dp) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+    ClashCard(cornerRadius = layout.cardCornerRadius) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = if (layout.isTabletLandscape) 18.dp else 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Rounded.MonitorHeart,
@@ -711,7 +780,7 @@ private fun TrafficCard(state: ClashUiState) {
                 Text(
                     text = "流量",
                     color = palette.textPrimary,
-                    fontSize = 17.sp,
+                    fontSize = layout.sp(17f),
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -731,14 +800,14 @@ private fun TrafficCard(state: ClashUiState) {
                         Text(
                             text = "上传",
                             color = palette.textSecondary,
-                            fontSize = 14.sp,
+                            fontSize = layout.sp(14f),
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = upSpeed,
                         color = palette.textPrimary,
-                        fontSize = 22.sp,
+                        fontSize = layout.sp(22f),
                         fontWeight = FontWeight.Bold,
                         style = TextStyle(fontFeatureSettings = "tnum"),
                         maxLines = 1,
@@ -747,7 +816,7 @@ private fun TrafficCard(state: ClashUiState) {
                     Text(
                         text = "$upTotal 累计",
                         color = palette.textSecondary,
-                        fontSize = 13.sp,
+                        fontSize = layout.sp(13f),
                         style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
@@ -764,14 +833,14 @@ private fun TrafficCard(state: ClashUiState) {
                         Text(
                             text = "下载",
                             color = palette.textSecondary,
-                            fontSize = 14.sp,
+                            fontSize = layout.sp(14f),
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = downSpeed,
                         color = palette.textPrimary,
-                        fontSize = 22.sp,
+                        fontSize = layout.sp(22f),
                         fontWeight = FontWeight.Bold,
                         style = TextStyle(fontFeatureSettings = "tnum"),
                         maxLines = 1,
@@ -780,7 +849,7 @@ private fun TrafficCard(state: ClashUiState) {
                     Text(
                         text = "$downTotal 累计",
                         color = palette.textSecondary,
-                        fontSize = 13.sp,
+                        fontSize = layout.sp(13f),
                         style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }

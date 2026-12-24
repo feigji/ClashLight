@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Inventory2
@@ -26,6 +28,8 @@ import androidx.compose.ui.unit.sp
 import com.github.kr328.clash.ui.components.ClashGroupedRow
 import com.github.kr328.clash.ui.components.ClashGroupedSection
 import com.github.kr328.clash.ui.components.ClashRowDivider
+import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
+import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.LocalClashPalette
@@ -33,6 +37,7 @@ import com.github.kr328.clash.ui.theme.LocalClashPalette
 @Composable
 fun ToolsScreen(
     state: ClashUiState,
+    listState: LazyListState = rememberLazyListState(),
     onOpenActivity: () -> Unit,
     onOpenDnsQuery: () -> Unit,
     onOpenLanShare: () -> Unit,
@@ -41,6 +46,7 @@ fun ToolsScreen(
     onOpenLogs: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val lanSubtitle = if (state.lanShare.allowLan) {
         val port = state.lanShare.mixedPort.ifBlank { state.lanShare.httpPort.ifBlank { "7890" } }
         val ip = state.lanShare.localAddresses.firstOrNull()?.second
@@ -49,29 +55,40 @@ fun ToolsScreen(
         "局域网 HTTP 与 SOCKS 代理"
     }
 
-    LazyColumn(
+    ClashAdaptiveContainer(
+        maxWidth = layout.listMaxWidth,
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+            .background(palette.canvas),
     ) {
-        item(key = "tools_title") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "工具",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(
+                start = layout.horizontalPadding,
+                end = layout.horizontalPadding,
+                top = if (layout.isTabletLandscape) 20.dp else 12.dp,
+                bottom = layout.bottomBarClearance,
+            ),
+            verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+        ) {
+            item(key = "tools_title") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    contentAlignment = if (layout.isTabletLandscape) Alignment.CenterStart else Alignment.Center,
+                ) {
+                    Text(
+                        text = "工具",
+                        color = palette.textPrimary,
+                        fontSize = if (layout.isTabletLandscape) layout.sp(24f) else layout.sp(18f),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
-        }
 
         item(key = "section_session") {
             ClashGroupedSection(title = "本次连接") {
@@ -137,5 +154,6 @@ fun ToolsScreen(
                 )
             }
         }
+    }
     }
 }

@@ -71,6 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
+import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.LocalClashPalette
 
@@ -83,7 +85,7 @@ enum class MainTab(val title: String, val icon: ImageVector) {
 @Composable
 fun ClashCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 24.dp,
+    cornerRadius: Dp = LocalClashAdaptiveLayout.current.cardCornerRadius,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -131,17 +133,18 @@ fun ClashGroupedSection(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     Column(modifier = modifier.fillMaxWidth()) {
         if (!title.isNullOrBlank()) {
             Text(
                 text = title,
                 color = palette.textSecondary,
-                fontSize = 13.sp,
+                fontSize = layout.sp(13f),
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+                modifier = Modifier.padding(start = layout.rowHorizontalPadding, bottom = 8.dp),
             )
         }
-        ClashCard(cornerRadius = 24.dp, content = content)
+        ClashCard(cornerRadius = layout.cardCornerRadius, content = content)
     }
 }
 
@@ -150,8 +153,8 @@ fun ClashIconBadge(
     icon: ImageVector,
     backgroundColor: Color,
     modifier: Modifier = Modifier,
-    size: Dp = 30.dp,
-    iconSize: Dp = 18.dp,
+    size: Dp = LocalClashAdaptiveLayout.current.iconBadgeSize,
+    iconSize: Dp = LocalClashAdaptiveLayout.current.iconBadgeGlyphSize,
 ) {
     Box(
         modifier = modifier
@@ -181,6 +184,7 @@ fun ClashGroupedRow(
     onClick: (() -> Unit)? = null,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val bgColor by animateColorAsState(
@@ -204,19 +208,22 @@ fun ClashGroupedRow(
                     Modifier
                 }
             )
-            .defaultMinSize(minHeight = 56.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .defaultMinSize(minHeight = layout.rowMinHeight)
+            .padding(
+                horizontal = layout.rowHorizontalPadding,
+                vertical = if (layout.isTabletLandscape) 14.dp else 12.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
             ClashIconBadge(icon = icon, backgroundColor = iconColor)
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(if (layout.isTabletLandscape) 14.dp else 12.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 color = palette.textPrimary,
-                fontSize = 17.sp,
+                fontSize = layout.sp(17f),
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -226,8 +233,8 @@ fun ClashGroupedRow(
                 Text(
                     text = subtitle,
                     color = palette.textSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
+                    fontSize = layout.sp(13f),
+                    lineHeight = layout.sp(17.5f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -238,7 +245,7 @@ fun ClashGroupedRow(
             Text(
                 text = trailingText,
                 color = palette.textSecondary,
-                fontSize = 15.sp,
+                fontSize = layout.sp(15f),
                 maxLines = 1,
             )
         }
@@ -259,10 +266,16 @@ fun ClashGroupedRow(
 }
 
 @Composable
-fun ClashRowDivider(startIndent: Dp = 58.dp) {
+fun ClashRowDivider(startIndent: Dp = Dp.Unspecified) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
+    val resolvedStart = if (startIndent != Dp.Unspecified) {
+        startIndent
+    } else {
+        layout.rowHorizontalPadding + layout.iconBadgeSize + (if (layout.isTabletLandscape) 14.dp else 12.dp)
+    }
     HorizontalDivider(
-        modifier = Modifier.padding(start = startIndent, end = 16.dp),
+        modifier = Modifier.padding(start = resolvedStart, end = layout.rowHorizontalPadding),
         thickness = 0.5.dp,
         color = palette.divider,
     )
@@ -275,19 +288,22 @@ fun FloatingCapsuleTabBar(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val tabs = MainTab.entries
+    val capsuleWidth = if (layout.isTabletPortrait) 316.dp else 284.dp
+    val capsuleHeight = if (layout.isTabletPortrait) 68.dp else 64.dp
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(bottom = 12.dp),
+            .padding(bottom = if (layout.isTabletPortrait) 16.dp else 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             modifier = Modifier
-                .width(284.dp)
-                .height(64.dp),
+                .width(capsuleWidth)
+                .height(capsuleHeight),
             shape = CircleShape,
             color = palette.card.copy(alpha = 0.96f),
             shadowElevation = 10.dp,
@@ -361,43 +377,62 @@ fun FloatingCapsuleTabBar(
 fun ClashTopBar(
     title: String,
     onBack: (() -> Unit)? = null,
+    maxContentWidth: Dp = LocalClashAdaptiveLayout.current.listMaxWidth,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val palette = LocalClashPalette.current
-    Row(
+    val layout = LocalClashAdaptiveLayout.current
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(palette.canvas)
-            .statusBarsPadding()
-            .height(52.dp)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .statusBarsPadding(),
     ) {
-        if (onBack != null) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
-                    contentDescription = "返回",
-                    tint = palette.accent,
-                    modifier = Modifier.size(20.dp),
+        ClashAdaptiveContainer(maxWidth = maxContentWidth) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (layout.isTabletLandscape) 60.dp else 52.dp)
+                    .padding(
+                        start = if (onBack != null) (layout.horizontalPadding - 8.dp).coerceAtLeast(8.dp)
+                        else layout.horizontalPadding,
+                        end = (layout.horizontalPadding - 8.dp).coerceAtLeast(8.dp),
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
+                            contentDescription = "返回",
+                            tint = palette.accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = title,
+                    color = palette.textPrimary,
+                    fontSize = if (layout.isTabletLandscape && onBack == null) {
+                        layout.sp(22f)
+                    } else {
+                        layout.sp(18f)
+                    },
+                    fontWeight = if (layout.isTabletLandscape && onBack == null) {
+                        FontWeight.Bold
+                    } else {
+                        FontWeight.SemiBold
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions,
                 )
             }
-        } else {
-            Spacer(modifier = Modifier.width(12.dp))
         }
-        Text(
-            text = title,
-            color = palette.textPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            content = actions,
-        )
     }
 }
 

@@ -66,6 +66,8 @@ import com.github.kr328.clash.ui.components.ClashGroupedSection
 import com.github.kr328.clash.ui.components.ClashIconBadge
 import com.github.kr328.clash.ui.components.ClashRowDivider
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
+import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
 import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashColors
@@ -83,6 +85,7 @@ fun LanShareScreen(
     onCopied: (String) -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val context = LocalContext.current
     var allowLan by remember(state.lanShare) { mutableStateOf(state.lanShare.allowLan) }
     var mixedPort by remember(state.lanShare) { mutableStateOf(state.lanShare.mixedPort) }
@@ -115,13 +118,20 @@ fun LanShareScreen(
             },
         )
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ClashAdaptiveContainer(
+            maxWidth = layout.listMaxWidth,
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    horizontal = layout.horizontalPadding,
+                    vertical = 16.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+            ) {
             item {
                 ClashGroupedSection(title = "共享开关") {
                     ClashGroupedRow(
@@ -241,6 +251,7 @@ fun LanShareScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -253,6 +264,7 @@ fun RuntimeStatusScreen(
     onRefresh: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val context = LocalContext.current
 
     val uiProcessPssKb = remember(state.isRunning, state.elapsedText) {
@@ -281,13 +293,20 @@ fun RuntimeStatusScreen(
             },
         )
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ClashAdaptiveContainer(
+            maxWidth = layout.listMaxWidth,
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    horizontal = layout.horizontalPadding,
+                    vertical = 16.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+            ) {
             item {
                 ClashGroupedSection(title = "内核与服务") {
                     ClashGroupedRow(
@@ -350,6 +369,7 @@ fun RuntimeStatusScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -362,6 +382,7 @@ fun ProvidersScreen(
     onRefresh: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
 
     LaunchedEffect(Unit) {
         onRefresh()
@@ -409,13 +430,20 @@ fun ProvidersScreen(
                 )
             }
         } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ClashAdaptiveContainer(
+                maxWidth = layout.listMaxWidth,
+                modifier = Modifier.weight(1f),
             ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(
+                        horizontal = layout.horizontalPadding,
+                        vertical = 16.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+                ) {
                 if (proxyProviders.isNotEmpty()) {
                     item {
                         ClashGroupedSection(title = "代理提供者 (${proxyProviders.size})") {
@@ -444,6 +472,7 @@ fun ProvidersScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -496,11 +525,12 @@ fun StagePlaceholderScreen(
     description: String,
     icon: ImageVector,
     iconColor: Color,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -508,60 +538,65 @@ fun StagePlaceholderScreen(
     ) {
         ClashTopBar(title = title, onBack = onBack)
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        ClashAdaptiveContainer(
+            maxWidth = layout.listMaxWidth,
+            modifier = Modifier.weight(1f),
         ) {
-            ClashCard(cornerRadius = 24.dp) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    ClashIconBadge(
-                        icon = icon,
-                        backgroundColor = iconColor,
-                        size = 56.dp,
-                        iconSize = 32.dp,
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Surface(
-                        shape = CircleShape,
-                        color = palette.accent.copy(alpha = 0.12f),
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = layout.horizontalPadding, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ClashCard(cornerRadius = layout.cardCornerRadius) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(
-                            text = stageBadge,
-                            color = palette.accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        ClashIconBadge(
+                            icon = icon,
+                            backgroundColor = iconColor,
+                            size = 56.dp,
+                            iconSize = 32.dp,
                         )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = title,
-                        color = palette.textPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = description,
-                        color = palette.textSecondary,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                    )
-                    if (!actionLabel.isNullOrBlank() && onAction != null) {
-                        Spacer(modifier = Modifier.height(20.dp))
-                        Button(
-                            onClick = onAction,
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Surface(
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                            color = palette.accent.copy(alpha = 0.12f),
                         ) {
-                            Text(actionLabel, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = stageBadge,
+                                color = palette.accent,
+                                fontSize = layout.sp(12f),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = title,
+                            color = palette.textPrimary,
+                            fontSize = layout.sp(20f),
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = description,
+                            color = palette.textSecondary,
+                            fontSize = layout.sp(14f),
+                            lineHeight = layout.sp(20f),
+                        )
+                        if (!actionLabel.isNullOrBlank() && onAction != null) {
+                            Spacer(modifier = Modifier.height(20.dp))
+                            Button(
+                                onClick = onAction,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                            ) {
+                                Text(actionLabel, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }

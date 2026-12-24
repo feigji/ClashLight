@@ -74,6 +74,8 @@ import com.github.kr328.clash.ui.components.ClashGroupedSection
 import com.github.kr328.clash.ui.components.ClashIconBadge
 import com.github.kr328.clash.ui.components.ClashRowDivider
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
+import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
 import com.github.kr328.clash.ui.state.SpeedUnit
 import com.github.kr328.clash.ui.state.TrafficFormat
@@ -93,6 +95,7 @@ fun VpnSettingsScreen(
     onOpenAccessControl: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     var enableVpn by remember { mutableStateOf(uiStore.enableVpn) }
     var bypassPrivate by remember { mutableStateOf(serviceStore.bypassPrivateNetwork) }
     var dnsHijacking by remember { mutableStateOf(serviceStore.dnsHijacking) }
@@ -110,13 +113,20 @@ fun VpnSettingsScreen(
     ) {
         ClashTopBar(title = "VPN 与网络", onBack = onBack)
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ClashAdaptiveContainer(
+            maxWidth = layout.listMaxWidth,
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    horizontal = layout.horizontalPadding,
+                    vertical = 16.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+            ) {
             if (state.isRunning) {
                 item {
                     Surface(
@@ -254,6 +264,7 @@ fun VpnSettingsScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -268,6 +279,7 @@ fun ClientSettingsScreen(
     onFeedback: (String) -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val context = LocalContext.current
     val restartComponent = remember { ComponentName(context, RestartReceiver::class.java) }
 
@@ -301,13 +313,20 @@ fun ClientSettingsScreen(
     ) {
         ClashTopBar(title = "客户端设置", onBack = onBack)
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ClashAdaptiveContainer(
+            maxWidth = layout.listMaxWidth,
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    horizontal = layout.horizontalPadding,
+                    vertical = 16.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+            ) {
             item {
                 ClashGroupedSection(title = "运行与后台保活") {
                     ToggleRow(
@@ -425,6 +444,7 @@ fun ClientSettingsScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -435,6 +455,7 @@ fun AppearanceScreen(
     onSelectAccent: (ClashAccent) -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -442,13 +463,20 @@ fun AppearanceScreen(
     ) {
         ClashTopBar(title = "外观", onBack = onBack)
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ClashAdaptiveContainer(
+            maxWidth = layout.listMaxWidth,
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    horizontal = layout.horizontalPadding,
+                    vertical = 16.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+            ) {
             item {
                 ClashGroupedSection(title = "强调色") {
                     Column(
@@ -504,6 +532,7 @@ fun AppearanceScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -515,6 +544,7 @@ fun GeoResourcesScreen(
     onRefresh: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     LaunchedEffect(Unit) { onRefresh() }
 
     Column(
@@ -524,13 +554,20 @@ fun GeoResourcesScreen(
     ) {
         ClashTopBar(title = "Geo 资源", onBack = onBack)
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ClashAdaptiveContainer(
+            maxWidth = layout.listMaxWidth,
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    horizontal = layout.horizontalPadding,
+                    vertical = 16.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+            ) {
             item {
                 ClashGroupedSection(title = "本地已安装数据库") {
                     state.geoFiles.forEachIndexed { idx, geo ->
@@ -565,6 +602,7 @@ fun GeoResourcesScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -578,6 +616,7 @@ fun StorageScreen(
     onOpenProfiles: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val stats = state.storageStats
     LaunchedEffect(Unit) { onRefresh() }
 
@@ -588,13 +627,20 @@ fun StorageScreen(
     ) {
         ClashTopBar(title = "存储空间", onBack = onBack)
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ClashAdaptiveContainer(
+            maxWidth = layout.listMaxWidth,
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    horizontal = layout.horizontalPadding,
+                    vertical = 16.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+            ) {
             item {
                 ClashGroupedSection(title = "占用明细（总计 ${TrafficFormat.formatBytes(stats.totalBytes)}）") {
                     ClashGroupedRow(
@@ -671,15 +717,17 @@ fun StorageScreen(
                 }
             }
         }
+        }
     }
 }
 
 @Composable
 fun AboutScreen(
     state: ClashUiState,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     val context = LocalContext.current
     val appVersion = remember {
         runCatching {
@@ -701,13 +749,20 @@ fun AboutScreen(
     ) {
         ClashTopBar(title = "关于 ClashLight", onBack = onBack)
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ClashAdaptiveContainer(
+            maxWidth = layout.listMaxWidth,
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    horizontal = layout.horizontalPadding,
+                    vertical = 16.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+            ) {
             item {
                 ClashCard(cornerRadius = 24.dp) {
                     Column(
@@ -784,6 +839,7 @@ fun AboutScreen(
                     )
                 }
             }
+        }
         }
     }
 }

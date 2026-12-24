@@ -47,6 +47,12 @@
 ### 1.4 磁贴与首次授权闭环（commit `55c4b9e`）
 - `app/.../TileService.kt`、`VpnPermissionActivity.kt`、`ExternalControlActivity.kt`（详见第 4 节）。
 
+### 1.5 平板自适应布局返工（阶段 1 返工 1）
+- `app/.../ui/layout/AdaptiveLayout.kt`：新增自适应布局判定（`computeClashAdaptiveLayout`、`ClashAdaptiveLayout`、`LocalClashAdaptiveLayout`、`ClashAdaptiveContainer`）与 iPad 风格左侧固定导航栏（`ClashTabletSidebar`、`SidebarDestination`）。
+- `app/.../ui/ClashLightApp.kt`：使用 `BoxWithConstraints` + `movableContentOf` 托管单一 `NavHost` 与 6 个 saveable `LazyListState`，横竖切换无缝衔接不丢状态。
+- `app/.../ui/components/Components.kt` & `ui/screens/*.kt`：组件与全部页面接入平板字号/间距/行高放大、居中最大宽度容器、首页横屏 2×2 双列网格、代理节点列表横屏默认双列（可切三列）。
+- `app/src/main/AndroidManifest.xml`：`MainActivity` 补充 `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"`，消除旋转重建闪烁。
+
 ---
 
 ## 2. 构建命令与结果
@@ -71,7 +77,7 @@ cd ~/clashlight
 ```
 
 ### 构建结果
-- **状态**：`BUILD SUCCESSFUL in 2m 4s`（254 tasks executed/up-to-date，0 errors）
+- **状态**：`BUILD SUCCESSFUL in 2m 3s`（254 tasks executed/up-to-date，0 errors；含 R8 压缩、lintVital 校验与正式签名）
 - **构建期踩坑与修复**：
   1. AGP 8.8 禁止在 `:app` 同时设置 `ndk.abiFilters` 与 `splits.abi.include` → 将 `ndk.abiFilters("arm64-v8a")` 限定到 `!isApp` 子模块，`:app` 保留 `splits.abi { include("arm64-v8a"); isUniversalApk = false }`。
   2. 浅克隆的 `mihomo` 子模块缺少 `origin/*` 分支引用导致 `core/src/main/cpp/CMakeLists.txt` 的 `git branch -r --contains` 返回空 → 补齐子模块本地引用 `refs/remotes/origin/Meta`（零修改 `:core` 源码）。
@@ -83,8 +89,8 @@ cd ~/clashlight
 ## 3. APK 路径、大小与验证输出
 
 - **路径**：`~/clashlight/dist/ClashLight-stage1.apk`
-- **大小**：`49M`（`51,162,124 bytes`，含 `arm64-v8a` `libclash.so`、内置 Geo 数据与扫码库）
-- **SHA-256**：`3b10518ce5d1e3ff274b65e65e6e1fbf180d5baeb6af92ce49ac63fe2e2edd30`
+- **大小**：`49M`（`51,180,471 bytes`，含 `arm64-v8a` `libclash.so`、内置 Geo 数据与扫码库）
+- **SHA-256**：`b76c5fc3cb3d1919f3894a74e85dff4c28d570a555d6e5979e8136bc12b6d32c`
 
 ### `aapt2 dump badging` 关键输出
 ```text
@@ -155,7 +161,77 @@ Signer #1 certificate SHA-256 digest: 1f4452a04b7912ecffc0d8ae0c686c14665b928245
 
 ---
 
-## 5. 功能入口清单核对（对照表 26 项全量逐项核对）
+## 5. 平板适配
+
+针对主要设备**红米 K Pad**（8.8" 3K 屏，横竖屏切换与分屏场景），先深入研究了 `~/clashlight-research/ios-client` 的 iPad 平板布局实现，再结合补充 2 细则（平板竖屏沿用手机布局，仅横屏+宽屏切换为苹果版平板布局）完成 Jetpack Compose 自适应改造。
+
+### 5.1 `ios-client` iPad 平板布局研究结论（文件与符号引用）
+
+1. **Size Class 与设备形态判定**：
+   - 文件：`ios-client/apple/ClashClient/Sources/AppArchitecture/AppNavigation.swift`（`enum AppShellLayout`、`enum AppShellLayoutSelector`）与 `ios-client/apple/ClashClient/Sources/ClashClientApp.swift`（`shellLayout` 计算属性，第 1120–1125 行）。
+   - 核心逻辑：`AppShellLayoutSelector.layout(isPad: UIDevice.current.userInterfaceIdiom == .pad, hasRegularHorizontalSize: horizontalSizeClass == .regular)` —— 仅当同时满足 `isPad && horizontalSizeClass == .regular` 时返回 `.regularSidebar`，否则返回 `.compactTabs`。
+   - **横竖同布局原因**：在 iPadOS 上，无论竖屏还是横屏（非窄分屏下），系统都向全屏应用报告 `horizontalSizeClass == .regular`，因此 iOS 版在 iPad 竖屏与横屏下均显示 `.regularSidebar` 侧边栏布局。
+2. **侧边栏导航壳与分组结构**：
+   - 文件：`ios-client/apple/ClashClientUI/Sources/ClashClientUI/Navigation/ClashPresentationPolicy.swift`（`ClashPresentationClass.regularTouch` / `.compactTouch`、`ClashPresentationPolicy`、`ClashRootSidebarGroup`、`ClashRootDestination`）、`ClashRegularClientShell.swift`（`ClashRegularClientShell`、`ClashRegularSidebarBehavior.locked`、`splitView`、`sidebarScrollingList`、`sidebarFoot`）、`Design/ClashTheme.swift`（`ClashTheme.Regular.Sidebar`）。
+   - 布局参数：iPad 侧边栏采用 `NavigationSplitView`（`.navigationSplitViewStyle(.balanced)`）+ 锁定宽度（`allowsUserSidebarCollapse = false`、`ClashTheme.Regular.Sidebar.width = 256`、`minimumWidth = 220`、`maximumWidth = 272`、`iconSize = 22`、`topInset = 32`、选中背景 `ClashTheme.Opacity.regularSidebarSelection = 0.08`，白色侧边栏 `ClashTheme.surface` 配浅灰内容区 `ClashTheme.canvas`）。
+   - 导航提升（Hoist）：紧凑模式下二级进入的「代理 / 规则 / 活动」与「订阅与配置」在宽屏侧边栏中提升为一级分组入口（`primary`: Home；`session`: Proxies / Rules / Activity；`configuration`: Profiles；底部固定 `sidebarFoot`: `hub` More + 分隔线 + `footer` About）。
+3. **详情区内容宽度、卡片网格与行高间距**：
+   - 文件：`ios-client/apple/ClashClientUI/Sources/ClashClientUI/Layout/ClashRegularDetailLayout.swift`（`ClashRegularDetailNavigationFrame`、`ClashRegularDetailPageLayout`）、`Design/ClashTheme.swift`（`ClashTheme.Regular.Detail`、`ClashTheme.Radius.card`）、`Layout/ClashCardGrid.swift`（`ClashCardGrid.wideWidth = 640`）。
+   - 核心参数：详情内容居中包络最大宽度 `ClashTheme.Regular.Detail.maximumContentWidth = 1120`（设置页 `settingsContentMaximumWidth = 704`）、左右留白 `horizontalInset = 56`、列表最小行高放大至 `destinationRowMinHeight = 68`（紧凑模式为 `48–49`）、卡片圆角 `26`。
+4. **代理节点长列表多列网格**：
+   - 文件：`ios-client/apple/ClashClientUI/Sources/ClashClientUI/Features/Proxies/ClashProxiesSnapshot.swift`（`ClashProxyBrowsing.columnCount(availableWidth:layout:)`）、`ClashProxiesView.swift`（`ClashProxyGridColumnReader`、`ClashProxyColumnAdoption`）、`ClashClient/Sources/NodesView.swift`（`gridColumns`、`LazyVGrid`）及 `NodePresentationSettings.swift`（`NodeDensity.minimumCardWidth`：loose=260 / standard=160 / tight=108）。
+   - 算法：`readableCardWidth = 250.0`，`base = max(Int((availableWidth / 250.0).rounded(.up)), 2)`，在宽屏下自动排布为双列及以上。
+5. **宽窄布局切换交接（Handoff）**：
+   - 文件：`ClashClientApp.swift`（`.onChange(of: shellLayout)`，第 1094–1113 行）与 `AppNavigation.swift`（`AppShellLayoutSelector.compactHandoff(for:)`、`AppTab.showing(_:)`）。
+   - 切换时保留当前路由目标（如从侧边栏 `proxies`/`rules` 收缩回紧凑态时，保留在同一功能页且归属 `Home` 标签，不退回首页不丢状态）。
+
+### 5.2 Android 判定逻辑（横屏 + 宽屏）
+
+在 `app/src/main/java/com/github/kr328/clash/ui/layout/AdaptiveLayout.kt` 中，通过顶层 `BoxWithConstraints` 获取**实时窗口可用宽高**（兼顾旋转与 HyperOS 分屏/小窗），判定函数 `computeClashAdaptiveLayout(maxWidth, maxHeight)` 如下：
+
+```kotlin
+val isTabletLandscape = maxWidth >= 840.dp && maxHeight >= 480.dp && maxWidth > maxHeight
+```
+
+| 场景示例 | 典型窗口尺寸 (dp) | `width >= 840` | `height >= 480` | `width > height` | 采用布局 |
+|---|---|:---:|:---:|:---:|---|
+| 手机竖屏 | ~390 × 844 | ✗ | ✓ | ✗ | **手机布局**（底部悬浮胶囊 + 单列） |
+| 手机横屏（20:9 大屏机） | ~860 × 412 | ✓ | **✗** | ✓ | **手机布局**（防纵高不足破版，卡片居中限宽 `680dp`） |
+| **红米 K Pad 竖屏** | ~626–752 × 1002–1203 | ✗ | ✓ | **✗** | **手机布局**（底部悬浮胶囊 + 单列，居中限宽 `680dp`） |
+| **红米 K Pad 横屏** | ~1002–1203 × 626–752 | **✓** | **✓** | **✓** | **平板横屏布局**（左侧固定侧边栏 + 双列卡片/节点） |
+| 平板 50/50 分屏 | ~500–600 × 700 | ✗ | ✓ | ✗ | **手机布局**（自动回退紧凑态） |
+
+> 相比仅判断 `widthDp >= 840`，增加 `heightDp >= 480.dp`（Material 3 `WindowHeightSizeClass.Medium` 阈值）与 `maxWidth > maxHeight` 两项条件，可同时防止**平板竖屏误切侧边栏**和**细长手机横屏误切侧边栏导致垂直拥挤**。
+
+### 5.3 竖屏与横屏各自布局设计
+
+1. **平板竖屏 / 手机布局（`ClashShellLayoutMode.CompactPhone`）**：
+   - **导航**：底部悬浮胶囊三标签（首页 / 工具 / 更多），平板竖屏胶囊微调放大至 `316×68dp`（手机 `284×64dp`），视觉比例协调。
+   - **首页**：顶部配置切换 + 绿色启停按钮 + 状态行，下方严格**单列 4 卡片**（出站模式 → 代理 → 规则 → 流量）。
+   - **内容限宽与缩放**：在 `600dp+` 平板竖屏或手机横屏下，卡片通过 `ClashAdaptiveContainer` 居中限制最大宽度（首页/代理 `680dp`、列表设置页 `660dp`），避免宽屏单列卡片过度拉伸；平板竖屏字体 `1.03×`、图标微调 `32dp`、行高 `58dp`。
+2. **平板横屏布局（`ClashShellLayoutMode.TabletLandscape`，对齐 `ios-client` `.regularTouch`）**：
+   - **导航**：隐藏底部悬浮胶囊，左侧显示固定宽度侧边栏 `ClashTabletSidebar`（宽 `256dp`，960dp 以下 `236dp`，白色卡片底 + 右侧 `0.5dp` 细分隔线，顶部显示 `ClashLight` + 实时运行状态绿点与当前配置名）。分组照搬 iOS `ClashRootSidebarGroup`：
+     - 主入口：**首页**
+     - **本次连接**分组：**代理**、**规则**、**活动**（从首页/工具直接提升至侧边栏）
+     - **配置**分组：**订阅与配置**
+     - 底部固定区：**工具**、**更多**、分隔线、**关于 ClashLight**
+   - **首页**：顶部栏与状态行铺满居中内容包络（最大宽 `980dp`），4 张卡片排布为平衡的 **2×2 双列网格**：上行「出站模式 | 流量」（等高核心控制与实时曲线），下行「代理 | 规则」（等高汇总入口）。
+   - **代理节点列表**：横屏平板下默认自动切换为**双列网格**（每行 2 张节点卡，右上角菜单支持双列/三列切换）；旋回竖屏后自动恢复用户紧凑态列数偏好。
+   - **工具 / 更多与全部详情页**：采用 `ClashAdaptiveContainer` 居中限宽 `800dp`、左右留白 `28dp`，大标题左对齐（同 iOS `regular.detail.title`），一级侧边栏目标页隐藏多余返回箭头，二级子页（如局域网代理共享、VPN 与网络等）保留返回箭头且侧边栏持续高亮所属父分组。
+   - **平板放大参数**：字体缩放 `1.07×`（`ClashAdaptiveLayout.sp()`）、圆角 `26dp`、图标徽章 `34dp`、列表行高 `64dp`、分组间距 `22dp`。
+
+### 5.4 旋转切换不破版与零状态丢失保障
+
+1. **`MainActivity` 配置变更无缝处理**：`app/src/main/AndroidManifest.xml` 中 `MainActivity` 配置 `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"`（APK Manifest 已实测核验位掩码 `0x00000f80`），旋转与分屏调整时由 Compose 实时重组，避免 Activity 销毁重建导致的闪屏与状态重置。
+2. **单一 `NavHost` + `movableContentOf`**：`ClashLightApp` 将唯一的 `NavHost` 封装在 `remember { movableContentOf { ... } }` 中；横竖屏切换在「全宽 Box」与「Sidebar + Detail Row」间迁移同一颗活体组合树，路由栈、当前页与过渡状态 100% 保留。
+3. **滚动与筛选状态托管/持久化**：
+   - `homeListState`、`toolsListState`、`moreListState`、`proxiesListState`、`rulesListState`、`profilesListState` 全部托管于 `ClashLightApp` 顶层（`rememberLazyListState` 自带 `rememberSaveable`）。
+   - `selectedTab`、首页配置切换弹窗 `showProfileSheet`、代理页 `selectedGroup` / `searchQuery` / `tabletColumns`、规则页 `query` / `selectedTarget` 全部使用 `rememberSaveable`。
+   - VPN 运行态、计时起点、当前配置、出站模式与 30 秒流量曲线由 `ClashViewModel`（`AndroidViewModel`）持有，旋转全程不断连、不归零。
+
+---
+
+## 6. 功能入口清单核对（对照表 26 项全量逐项核对）
 
 | # | 功能模块 | 所在页面与路径 | 阶段 1 状态 |
 |---:|---|---|---|
@@ -188,7 +264,7 @@ Signer #1 certificate SHA-256 digest: 1f4452a04b7912ecffc0d8ae0c686c14665b928245
 
 ---
 
-## 6. 已知问题与阶段 2/3 占位项
+## 7. 已知问题与阶段 2/3 占位项
 
 1. **阶段 2 待补项（需 `:core` 薄桥接，不改 `mihomo` 子模块）**：
    - 「活动连接」连接列表、连接详情与单个/全部关闭；
@@ -204,7 +280,7 @@ Signer #1 certificate SHA-256 digest: 1f4452a04b7912ecffc0d8ae0c686c14665b928245
 
 ---
 
-## 7. GitHub Actions CI Workflow 说明与所需 Secrets
+## 8. GitHub Actions CI Workflow 说明与所需 Secrets
 
 Workflow 文件位于 [`.github/workflows/build.yml`](.github/workflows/build.yml)，在 `push` (`main`)、`pull_request` (`main`) 与 `workflow_dispatch` 时触发：
 - **构建环境**：`ubuntu-latest` + Temurin JDK 21 + Android SDK 35 + NDK `29.0.14206865` + CMake `3.22.1` + MetaCubeX 定制 Go `1.26`（自动对 `GOROOT` 应用 `.github/patch/*.patch`）。

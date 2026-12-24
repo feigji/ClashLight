@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -70,6 +72,8 @@ import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.ClashGroupedRow
 import com.github.kr328.clash.ui.components.ClashRowDivider
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
+import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
 import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashColors
@@ -84,7 +88,8 @@ import java.util.Locale
 @Composable
 fun ProfilesScreen(
     state: ClashUiState,
-    onBack: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
+    onBack: (() -> Unit)?,
     onRefresh: () -> Unit,
     onSelectProfile: (Profile) -> Unit,
     onUpdateProfile: (Profile) -> Unit,
@@ -98,6 +103,7 @@ fun ProfilesScreen(
     onShowMessage: (String, Boolean) -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
     var showAddSheet by remember { mutableStateOf(false) }
     var showUrlDialog by remember { mutableStateOf(false) }
     var prefillUrl by remember { mutableStateOf("") }
@@ -210,24 +216,35 @@ fun ProfilesScreen(
                 }
             }
         } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ClashAdaptiveContainer(
+                maxWidth = layout.listMaxWidth,
+                modifier = Modifier.weight(1f),
             ) {
-                items(state.profiles, key = { it.uuid }) { profile ->
-                    ProfileItemCard(
-                        profile = profile,
-                        isActive = profile.uuid == state.activeProfile?.uuid,
-                        onSelect = { onSelectProfile(profile) },
-                        onUpdate = { onUpdateProfile(profile) },
-                        onEdit = { editingProfile = profile },
-                        onBrowseFiles = { onBrowseFiles(profile) },
-                        onClone = { onCloneProfile(profile) },
-                        onDelete = { onDeleteProfile(profile) },
-                    )
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(
+                        start = layout.horizontalPadding,
+                        end = layout.horizontalPadding,
+                        top = 8.dp,
+                        bottom = 28.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(layout.cardSpacing),
+                ) {
+                    items(state.profiles, key = { it.uuid }) { profile ->
+                        ProfileItemCard(
+                            profile = profile,
+                            isActive = profile.uuid == state.activeProfile?.uuid,
+                            onSelect = { onSelectProfile(profile) },
+                            onUpdate = { onUpdateProfile(profile) },
+                            onEdit = { editingProfile = profile },
+                            onBrowseFiles = { onBrowseFiles(profile) },
+                            onClone = { onCloneProfile(profile) },
+                            onDelete = { onDeleteProfile(profile) },
+                        )
+                    }
                 }
             }
         }
