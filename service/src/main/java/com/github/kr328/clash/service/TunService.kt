@@ -97,7 +97,12 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         sendClashStarted()
 
-        return super.onStartCommand(intent, flags, startId)
+        return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep VPN service alive when UI task card is swiped away from recents.
+        Log.i("TunService onTaskRemoved: keeping VPN service running")
     }
 
     override fun onDestroy() {
@@ -175,7 +180,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
             setMtu(TUN_MTU)
 
             // Session Name
-            setSession("Clash")
+            setSession("ClashLight")
 
             // Virtual Dns Server
             addDnsServer(TUN_DNS)

@@ -7,6 +7,11 @@ import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.service.StatusProvider
 
 class StatusClient(private val context: Context) {
+    data class RunningStatus(
+        val profileName: String?,
+        val startTimeMillis: Long,
+    )
+
     private val uri: Uri
         get() {
             return Uri.Builder()
@@ -15,20 +20,27 @@ class StatusClient(private val context: Context) {
                 .build()
         }
 
-    fun currentProfile(): String? {
+    fun runningStatus(): RunningStatus? {
         return try {
             val result = context.contentResolver.call(
                 uri,
                 StatusProvider.METHOD_CURRENT_PROFILE,
                 null,
                 null
-            )
+            ) ?: return null
 
-            result?.getString("name")
+            RunningStatus(
+                profileName = result.getString("name"),
+                startTimeMillis = result.getLong("startTimeMillis", 0L),
+            )
         } catch (e: Exception) {
-            Log.w("Query current profile: $e", e)
+            Log.w("Query running status: $e", e)
 
             null
         }
+    }
+
+    fun currentProfile(): String? {
+        return runningStatus()?.profileName
     }
 }

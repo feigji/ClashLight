@@ -14,6 +14,7 @@ class StatusProvider : ContentProvider() {
                 return if (serviceRunning)
                     Bundle().apply {
                         putString("name", currentProfile)
+                        putLong("startTimeMillis", startTimeMillis)
                     }
                 else
                     null
@@ -64,10 +65,16 @@ class StatusProvider : ContentProvider() {
 
         var serviceRunning: Boolean = false
             set(value) {
+                if (value && !field) {
+                    startTimeMillis = System.currentTimeMillis()
+                } else if (!value) {
+                    startTimeMillis = 0L
+                }
                 field = value
 
                 shouldStartClashOnBoot = value
             }
+        var startTimeMillis: Long = 0L
         var shouldStartClashOnBoot: Boolean
             get() = Global.application.filesDir.resolve(CLASH_SERVICE_RUNNING_FILE).exists()
             set(value) {

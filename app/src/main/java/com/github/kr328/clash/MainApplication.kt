@@ -24,13 +24,13 @@ class MainApplication : Application() {
         super.onCreate()
 
         val processName = currentProcessName
-        extractGeoFiles()
 
         Log.d("Process $processName started")
 
         if (processName == packageName) {
             Remote.launch()
         } else {
+            extractGeoFiles()
             sendServiceRecreated()
         }
     }

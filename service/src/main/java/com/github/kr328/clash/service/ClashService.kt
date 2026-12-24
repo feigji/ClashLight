@@ -86,6 +86,11 @@ class ClashService : BaseService() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep service alive when UI task card is swiped away from recents.
+        Log.i("ClashService onTaskRemoved: keeping Clash service running")
+    }
+
     override fun onBind(intent: Intent?): IBinder {
         return Binder()
     }

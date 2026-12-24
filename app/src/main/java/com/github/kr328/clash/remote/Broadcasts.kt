@@ -34,41 +34,41 @@ class Broadcasts(private val context: Application) {
                 Intents.ACTION_SERVICE_RECREATED -> {
                     clashRunning = false
 
-                    receivers.forEach {
+                    receivers.toList().forEach {
                         it.onServiceRecreated()
                     }
                 }
                 Intents.ACTION_CLASH_STARTED -> {
                     clashRunning = true
 
-                    receivers.forEach {
+                    receivers.toList().forEach {
                         it.onStarted()
                     }
                 }
                 Intents.ACTION_CLASH_STOPPED -> {
                     clashRunning = false
 
-                    receivers.forEach {
+                    receivers.toList().forEach {
                         it.onStopped(intent.getStringExtra(Intents.EXTRA_STOP_REASON))
                     }
                 }
                 Intents.ACTION_PROFILE_CHANGED ->
-                    receivers.forEach {
+                    receivers.toList().forEach {
                         it.onProfileChanged()
                     }
                 Intents.ACTION_PROFILE_UPDATE_COMPLETED ->
-                    receivers.forEach {
+                    receivers.toList().forEach {
                         it.onProfileUpdateCompleted(
                             UUID.fromString(intent.getStringExtra(Intents.EXTRA_UUID)))
                     }
                 Intents.ACTION_PROFILE_UPDATE_FAILED ->
-                    receivers.forEach {
+                    receivers.toList().forEach {
                         it.onProfileUpdateFailed(
                             UUID.fromString(intent.getStringExtra(Intents.EXTRA_UUID)),
                             intent.getStringExtra(Intents.EXTRA_FAIL_REASON))
                     }
                 Intents.ACTION_PROFILE_LOADED -> {
-                    receivers.forEach {
+                    receivers.toList().forEach {
                         it.onProfileLoaded()
                     }
                 }
@@ -99,7 +99,8 @@ class Broadcasts(private val context: Application) {
                 addAction(Intents.ACTION_PROFILE_LOADED)
             })
 
-            clashRunning = StatusClient(context).currentProfile() != null
+            registered = true
+            clashRunning = StatusClient(context).runningStatus() != null
         } catch (e: Exception) {
             Log.w("Register global receiver: $e", e)
         }
@@ -112,6 +113,7 @@ class Broadcasts(private val context: Application) {
         try {
             context.unregisterReceiver(broadcastReceiver)
 
+            registered = false
             clashRunning = false
         } catch (e: Exception) {
             Log.w("Unregister global receiver: $e", e)
