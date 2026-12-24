@@ -15,6 +15,7 @@ buildscript {
         classpath(libs.build.android)
         classpath(libs.build.kotlin.common)
         classpath(libs.build.kotlin.serialization)
+        classpath(libs.build.kotlin.compose)
         classpath(libs.build.ksp)
         classpath(libs.build.golang)
     }
@@ -47,7 +48,7 @@ subprojects {
         defaultConfig {
             if (isApp) {
                 val customApplicationId = queryConfigProperty("custom.application.id") as? String?
-                applicationId = customApplicationId.takeIf { it?.isNotBlank() == true } ?: "com.github.metacubex.clash"
+                applicationId = customApplicationId.takeIf { it?.isNotBlank() == true } ?: "io.github.weuro.clashlight"
             }
 
             project.name.let { name ->
@@ -65,19 +66,19 @@ subprojects {
             resValue("integer", "release_code", "$versionCode")
 
             ndk {
-                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+                abiFilters += listOf("arm64-v8a")
             }
 
             externalNativeBuild {
                 cmake {
-                    abiFilters("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+                    abiFilters("arm64-v8a")
                 }
             }
 
             if (!isApp) {
                 consumerProguardFiles("consumer-rules.pro")
             } else {
-                setProperty("archivesBaseName", "cmfa-$versionName")
+                setProperty("archivesBaseName", "clashlight-$versionName")
             }
         }
 
@@ -96,7 +97,7 @@ subprojects {
         productFlavors {
             flavorDimensions("feature")
 
-            val removeSuffix = (queryConfigProperty("remove.suffix") as? String)?.toBoolean() == true
+            val removeSuffix = (queryConfigProperty("remove.suffix") as? String)?.toBoolean() ?: true
 
             create("alpha") {
                 isDefault = true
@@ -105,11 +106,10 @@ subprojects {
                     versionNameSuffix = ".Alpha"
                 }
 
-
                 buildConfigField("boolean", "PREMIUM", "Boolean.parseBoolean(\"false\")")
 
-                resValue("string", "launch_name", "@string/launch_name_alpha")
-                resValue("string", "application_name", "@string/application_name_alpha")
+                resValue("string", "launch_name", "ClashLight")
+                resValue("string", "application_name", "ClashLight")
 
                 if (isApp && !removeSuffix) {
                     applicationIdSuffix = ".alpha"
@@ -117,7 +117,6 @@ subprojects {
             }
 
             create("meta") {
-
                 dimension = flavorDimensionList[0]
                 if (!removeSuffix) {
                     versionNameSuffix = ".Meta"
@@ -125,8 +124,8 @@ subprojects {
 
                 buildConfigField("boolean", "PREMIUM", "Boolean.parseBoolean(\"false\")")
 
-                resValue("string", "launch_name", "@string/launch_name_meta")
-                resValue("string", "application_name", "@string/application_name_meta")
+                resValue("string", "launch_name", "ClashLight")
+                resValue("string", "application_name", "ClashLight")
 
                 if (isApp && !removeSuffix) {
                     applicationIdSuffix = ".meta"
@@ -144,14 +143,22 @@ subprojects {
         }
 
         signingConfigs {
-            val keystore = rootProject.file("signing.properties")
-            if (keystore.exists()) {
+            val keystoreProps = listOf(
+                rootProject.file("signing/signing.properties"),
+                rootProject.file("signing.properties")
+            ).firstOrNull { it.exists() }
+            if (keystoreProps != null) {
                 create("release") {
                     val prop = Properties().apply {
-                        keystore.inputStream().use(this::load)
+                        keystoreProps.inputStream().use(this::load)
                     }
 
-                    storeFile = rootProject.file("release.keystore")
+                    val keystorePath = prop.getProperty("keystore.path")
+                    storeFile = when {
+                        !keystorePath.isNullOrBlank() -> rootProject.file(keystorePath)
+                        keystoreProps.parentFile == rootProject.file("signing") -> rootProject.file("signing/release.keystore")
+                        else -> rootProject.file("release.keystore")
+                    }
                     storePassword = prop.getProperty("keystore.password")!!
                     keyAlias = prop.getProperty("key.alias")!!
                     keyPassword = prop.getProperty("key.password")!!
@@ -186,9 +193,9 @@ subprojects {
             splits {
                 abi {
                     isEnable = true
-                    isUniversalApk = true
+                    isUniversalApk = false
                     reset()
-                    include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+                    include("arm64-v8a")
                 }
             }
         }

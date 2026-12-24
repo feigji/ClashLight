@@ -30,7 +30,9 @@ gradle-app.setting
 # Ignore builtin geofiles
 app/src/main/assets
 
-# KeyStore
+# KeyStore & local build outputs
+signing/
+dist/
 signing.properties
 *.keystore
 *.jks
