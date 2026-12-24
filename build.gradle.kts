@@ -65,8 +65,10 @@ subprojects {
             resValue("string", "release_name", "v$versionName")
             resValue("integer", "release_code", "$versionCode")
 
-            ndk {
-                abiFilters += listOf("arm64-v8a")
+            if (!isApp) {
+                ndk {
+                    abiFilters += listOf("arm64-v8a")
+                }
             }
 
             externalNativeBuild {

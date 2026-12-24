@@ -927,6 +927,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             FetchStatus.Action.FetchConfiguration -> "正在下载配置：${status.args.firstOrNull().orEmpty()}"
             FetchStatus.Action.FetchProviders -> "正在拉取外部资源：${status.args.firstOrNull().orEmpty()}"
             FetchStatus.Action.Verifying -> "正在校验配置规则…"
+            else -> "正在解析订阅信息…"
         }
     }
 
