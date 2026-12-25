@@ -1,6 +1,6 @@
-import android.databinding.tool.ext.capitalizeUS
 import com.github.kr328.golang.GolangBuildTask
 import com.github.kr328.golang.GolangPlugin
+import java.util.Locale
 
 plugins {
     kotlin("android")
@@ -69,9 +69,10 @@ androidComponents.onVariants { variant ->
 
     abis.forEach { (abi, goAbi) ->
         tasks.configureEach {
+            val variantCap = variant.name.replaceFirstChar { it.uppercase(Locale.US) }
             if (name.startsWith("buildCMake$cmakeName[$abi]")) {
-                dependsOn("externalGolangBuild${variant.name.capitalizeUS()}$goAbi")
-                println("Set up dependency: $name -> externalGolangBuild${variant.name.capitalizeUS()}$goAbi")
+                dependsOn("externalGolangBuild$variantCap$goAbi")
+                println("Set up dependency: $name -> externalGolangBuild$variantCap$goAbi")
             }
         }
     }

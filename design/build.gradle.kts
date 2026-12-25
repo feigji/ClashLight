@@ -6,7 +6,4 @@ plugins {
 dependencies {
     implementation(project(":common"))
     implementation(project(":core"))
-    implementation(project(":service"))
-
-    implementation(libs.androidx.core)
 }

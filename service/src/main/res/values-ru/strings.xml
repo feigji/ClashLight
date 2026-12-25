@@ -7,12 +7,9 @@
     <string name="update_failure">Не удалось обновить</string>
     <string name="format_update_complete">Обновление %s завершено</string>
     <string name="format_update_failure">Обновление %1$s: %2$s</string>
-    <string name="running">Работает</string>
-    <string name="loading">Загружается</string>
     <string name="clash_meta_for_android">Clash Light</string>
     <string name="profiles_and_providers">Профили и провайдеры</string>
     <string name="configuration_yaml">Configuration.yaml</string>
     <string name="provider_files">Файлы провайдера</string>
-    <string name="profile_updater">Обновление профиля</string>
     <string name="profile_updating">Профиль обновляется</string>
 </resources>
