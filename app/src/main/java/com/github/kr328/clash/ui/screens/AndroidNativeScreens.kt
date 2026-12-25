@@ -7,9 +7,16 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.fadeIn
@@ -55,12 +62,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,13 +102,13 @@ import com.github.kr328.clash.ui.components.ClashGroupedSection
 import com.github.kr328.clash.ui.components.ClashRowDivider
 import com.github.kr328.clash.ui.components.ClashSegmentedControl
 import com.github.kr328.clash.ui.components.ClashTopBar
-import com.github.kr328.clash.ui.components.IosActionItem
-import com.github.kr328.clash.ui.components.IosActionSheet
-import com.github.kr328.clash.ui.components.IosAlertDialog
 import com.github.kr328.clash.ui.components.IosBorderlessTextField
 import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosBounceLazyColumn
+import com.github.kr328.clash.ui.components.IosConfirmSheet
 import com.github.kr328.clash.ui.components.IosMotion
+import com.github.kr328.clash.ui.components.IosOptionItem
+import com.github.kr328.clash.ui.components.IosOptionSheet
 import com.github.kr328.clash.ui.components.IosPrimaryButton
 import com.github.kr328.clash.ui.components.IosSwitch
 import com.github.kr328.clash.ui.components.LatencySpinningArc
@@ -116,55 +126,184 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val OEM_GET_INSTALLED_APPS_PERMISSION = "com.android.permission.GET_INSTALLED_APPS"
+
 private data class InstalledAppEntry(
     val packageName: String,
     val label: String,
     val isSystem: Boolean,
-    val icon: ImageBitmap?,
 )
 
+private fun isOemInstalledAppsPermissionDefined(pm: PackageManager): Boolean =
+    runCatching { pm.getPermissionInfo(OEM_GET_INSTALLED_APPS_PERMISSION, 0) != null }.getOrDefault(false)
+
+private fun enumerateInstalledApps(
+    pm: PackageManager,
+    selfPkg: String,
+    selectedPackages: Set<String>,
+): List<InstalledAppEntry> {
+    val discovered = LinkedHashMap<String, ApplicationInfo>(128)
+
+    // Source 1: getInstalledApplications(0) — avoid GET_META_DATA which can hit Binder 1MB TransactionTooLargeException
+    runCatching {
+        val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getInstalledApplications(0)
+        }
+        list.forEach { info ->
+            if (info.packageName != selfPkg) {
+                discovered[info.packageName] = info
+            }
+        }
+    }
+
+    // Source 2: fallback getInstalledPackages(0) if source 1 returned empty
+    if (discovered.isEmpty()) {
+        runCatching {
+            val pkgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(0)
+            }
+            pkgs.forEach { pkg ->
+                val info = pkg.applicationInfo
+                if (info != null && pkg.packageName != selfPkg) {
+                    discovered[pkg.packageName] = info
+                }
+            }
+        }
+    }
+
+    // Source 3: queryIntentActivities(ACTION_MAIN + CATEGORY_LAUNCHER) — works via <queries> even on OEMs restricting getInstalledApplications
+    runCatching {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val activities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
+        }
+        activities.forEach { ri ->
+            val info = ri.activityInfo?.applicationInfo
+            if (info != null && info.packageName != selfPkg) {
+                discovered.putIfAbsent(info.packageName, info)
+            }
+        }
+    }
+
+    return discovered.values
+        .map { info ->
+            val label = runCatching { pm.getApplicationLabel(info).toString() }
+                .getOrDefault(info.packageName)
+                .ifBlank { info.packageName }
+            val isPureSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            InstalledAppEntry(
+                packageName = info.packageName,
+                label = label,
+                isSystem = isPureSystem,
+            )
+        }
+        .sortedWith(
+            compareByDescending<InstalledAppEntry> { it.packageName in selectedPackages }
+                .thenBy { it.label.lowercase() }
+        )
+}
+
 /**
- * Android-only Per-App Split Tunneling screen completely redrawn in iOS design language.
- * Replaces legacy XML AccessControlActivity — preserves 100% of ServiceStore.accessControlMode/Packages.
+ * Android-only Per-App Split Tunneling screen in iOS design language.
+ * Preserves 100% of ServiceStore.accessControlMode / accessControlPackages and applies changes to TunService.
  */
 @Composable
 fun AccessControlScreen(
     serviceStore: ServiceStore,
+    isRunning: Boolean,
     onBack: () -> Unit,
+    onApplyIfRunning: () -> Unit,
     onFeedback: (String) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val modes = listOf(
         AccessControlMode.AcceptAll,
         AccessControlMode.AcceptSelected,
         AccessControlMode.DenySelected,
     )
-    var selectedMode by remember { mutableStateOf(serviceStore.accessControlMode) }
-    var selectedPackages by remember { mutableStateOf(serviceStore.accessControlPackages) }
+    val initialMode = remember { serviceStore.accessControlMode }
+    val initialPackages = remember { serviceStore.accessControlPackages.toSet() }
+
+    var selectedMode by remember { mutableStateOf(initialMode) }
+    var selectedPackages by remember { mutableStateOf(initialPackages) }
     var showSystemApps by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var apps by remember { mutableStateOf<List<InstalledAppEntry>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var oemPermissionNeeded by remember { mutableStateOf(false) }
+    val iconCache = remember { java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>() }
 
+    val latestIsRunning by rememberUpdatedState(isRunning)
+    val latestMode by rememberUpdatedState(selectedMode)
+    val latestPackages by rememberUpdatedState(selectedPackages)
+    val latestOnApply by rememberUpdatedState(onApplyIfRunning)
+
+    // Auto-apply split-tunneling changes to running VPN when leaving screen (matches CMFA AccessControlActivity)
+    DisposableEffect(Unit) {
+        onDispose {
+            val changed = latestMode != initialMode || latestPackages != initialPackages
+            if (changed && latestIsRunning) {
+                latestOnApply()
+            }
+        }
+    }
+
+    val oemPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        oemPermissionNeeded = !granted
+        reloadNonce++
+    }
+
+    // Auto-reload when returning from System App Settings (e.g., after granting OEM GET_INSTALLED_APPS)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && apps.isEmpty()) {
+                reloadNonce++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Request OEM GET_INSTALLED_APPS runtime permission (HyperOS / MIUI) if defined on device & not granted
     LaunchedEffect(Unit) {
+        val pm = context.packageManager
+        if (isOemInstalledAppsPermissionDefined(pm)) {
+            val granted = ContextCompat.checkSelfPermission(context, OEM_GET_INSTALLED_APPS_PERMISSION) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                oemPermissionNeeded = true
+                runCatching { oemPermissionLauncher.launch(OEM_GET_INSTALLED_APPS_PERMISSION) }
+            }
+        }
+    }
+
+    LaunchedEffect(reloadNonce) {
+        isLoading = true
         val loaded = withContext(Dispatchers.IO) {
             val pm = context.packageManager
-            val selfPkg = context.packageName
-            pm.getInstalledApplications(PackageManager.GET_META_DATA)
-                .filter { it.packageName != selfPkg }
-                .map { info ->
-                    val label = runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(info.packageName)
-                    val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                    val bitmap = runCatching { drawableToBitmap(pm.getApplicationIcon(info)) }.getOrNull()
-                    InstalledAppEntry(info.packageName, label, isSys, bitmap?.asImageBitmap())
-                }
-                .sortedWith(compareByDescending<InstalledAppEntry> { it.packageName in selectedPackages }.thenBy { it.label.lowercase() })
+            enumerateInstalledApps(pm, context.packageName, selectedPackages)
         }
         apps = loaded
         isLoading = false
+        if (loaded.isNotEmpty()) {
+            oemPermissionNeeded = false
+        }
     }
 
     val visibleApps = remember(apps, showSystemApps, searchQuery, selectedPackages) {
@@ -173,6 +312,12 @@ fun AccessControlScreen(
             (showSystemApps || !app.isSystem || app.packageName in selectedPackages) &&
                 (q.isEmpty() || app.label.contains(q, ignoreCase = true) || app.packageName.contains(q, ignoreCase = true))
         }
+    }
+
+    val modeDescription = when (selectedMode) {
+        AccessControlMode.AcceptAll -> "全部本机应用流量均经过代理。"
+        AccessControlMode.AcceptSelected -> "仅下方勾选的应用经过代理，未勾选应用直接连接网络。"
+        AccessControlMode.DenySelected -> "下方勾选的应用绕过代理直接连接网络，其余应用经过代理。"
     }
 
     Column(
@@ -192,7 +337,7 @@ fun AccessControlScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = layout.horizontalPadding, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 ClashSegmentedControl(
                     options = listOf("全部应用", "仅允许选中", "排除选中"),
@@ -200,8 +345,19 @@ fun AccessControlScreen(
                     onSelect = { idx ->
                         selectedMode = modes[idx]
                         serviceStore.accessControlMode = selectedMode
-                        onFeedback("已切换分流模式，下次启动连接生效")
+                        onFeedback(
+                            if (isRunning) "已切换分流模式，返回后自动重连生效"
+                            else "已切换分流模式，下次启动连接生效"
+                        )
                     },
+                )
+
+                Text(
+                    text = modeDescription,
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(horizontal = 6.dp),
                 )
 
                 if (selectedMode != AccessControlMode.AcceptAll) {
@@ -244,7 +400,7 @@ fun AccessControlScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "显示系统应用（已选 ${selectedPackages.size} 个）",
+                                    text = "显示系统应用（已选 ${selectedPackages.size} 个 · 共 ${visibleApps.size} 个）",
                                     color = palette.textSecondary,
                                     fontSize = 13.5.sp,
                                     modifier = Modifier.weight(1f),
@@ -282,13 +438,100 @@ fun AccessControlScreen(
                 }
             }
         } else if (isLoading) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     LatencySpinningArc(size = 24.dp, color = palette.accent)
                     Text("正在读取已安装应用…", color = palette.textSecondary, fontSize = 14.sp)
                 }
             }
+        } else if (visibleApps.isEmpty()) {
+            IosBounceColumn(modifier = Modifier.weight(1f)) {
+                ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                    Box(modifier = Modifier.padding(horizontal = layout.horizontalPadding, vertical = 12.dp)) {
+                        ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                when {
+                                    apps.isEmpty() -> {
+                                        Text(
+                                            text = "未能读取已安装应用列表",
+                                            color = palette.textPrimary,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "系统限制了「读取应用列表」权限。请在权限弹窗或系统应用权限设置中允许后重试。",
+                                            color = palette.textSecondary,
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 19.sp,
+                                        )
+                                        if (oemPermissionNeeded) {
+                                            IosPrimaryButton(
+                                                text = "请求应用列表权限",
+                                                onClick = {
+                                                    runCatching { oemPermissionLauncher.launch(OEM_GET_INSTALLED_APPS_PERMISSION) }
+                                                },
+                                            )
+                                        }
+                                        IosPrimaryButton(
+                                            text = "打开系统权限设置",
+                                            containerColor = palette.raisedFill,
+                                            contentColor = palette.accent,
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(
+                                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                            Uri.fromParts("package", context.packageName, null),
+                                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                    !showSystemApps && searchQuery.isBlank() -> {
+                                        Text(
+                                            text = "未发现非系统应用",
+                                            color = palette.textPrimary,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "已读取 ${apps.size} 个系统应用，可开启上方「显示系统应用」查看全部。",
+                                            color = palette.textSecondary,
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 19.sp,
+                                        )
+                                        IosPrimaryButton(
+                                            text = "显示系统应用",
+                                            onClick = { showSystemApps = true },
+                                        )
+                                    }
+                                    else -> {
+                                        Text(
+                                            text = "未找到匹配的应用",
+                                            color = palette.textPrimary,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "请更换搜索关键词，或开启「显示系统应用」后重试。",
+                                            color = palette.textSecondary,
+                                            fontSize = 13.5.sp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         } else {
+            val lastIndex = visibleApps.lastIndex
             IosBounceLazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(
@@ -298,68 +541,40 @@ fun AccessControlScreen(
                     bottom = layout.bottomBarClearance,
                 ),
             ) {
-                item(key = "apps_list_card") {
+                itemsIndexed(
+                    items = visibleApps,
+                    key = { _, item -> item.packageName },
+                ) { idx, entry ->
+                    val checked = entry.packageName in selectedPackages
+                    val shape = when {
+                        idx == 0 && idx == lastIndex -> RoundedCornerShape(ClashMetrics.RadiusGroupedCard)
+                        idx == 0 -> RoundedCornerShape(topStart = ClashMetrics.RadiusGroupedCard, topEnd = ClashMetrics.RadiusGroupedCard)
+                        idx == lastIndex -> RoundedCornerShape(bottomStart = ClashMetrics.RadiusGroupedCard, bottomEnd = ClashMetrics.RadiusGroupedCard)
+                        else -> RoundedCornerShape(0.dp)
+                    }
+
                     ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
-                        ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
-                            visibleApps.forEachIndexed { idx, entry ->
-                                val checked = entry.packageName in selectedPackages
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .iosRowClickable {
-                                            val next = if (checked) selectedPackages - entry.packageName else selectedPackages + entry.packageName
-                                            selectedPackages = next
-                                            serviceStore.accessControlPackages = next
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = shape,
+                            color = palette.card,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                AccessControlAppRow(
+                                    entry = entry,
+                                    checked = checked,
+                                    iconCache = iconCache,
+                                    onToggle = { nextChecked ->
+                                        val next = if (nextChecked) {
+                                            selectedPackages + entry.packageName
+                                        } else {
+                                            selectedPackages - entry.packageName
                                         }
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (entry.icon != null) {
-                                        Image(
-                                            bitmap = entry.icon,
-                                            contentDescription = null,
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(RoundedCornerShape(8.dp)),
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(palette.raisedFill),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(Icons.Rounded.Apps, null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = entry.label,
-                                            color = palette.textPrimary,
-                                            fontSize = 15.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = entry.packageName,
-                                            color = palette.textSecondary,
-                                            fontSize = 11.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    IosSwitch(
-                                        checked = checked,
-                                        onCheckedChange = { isChecked ->
-                                            val next = if (isChecked) selectedPackages + entry.packageName else selectedPackages - entry.packageName
-                                            selectedPackages = next
-                                            serviceStore.accessControlPackages = next
-                                        },
-                                    )
-                                }
-                                if (idx < visibleApps.lastIndex) {
+                                        selectedPackages = next
+                                        serviceStore.accessControlPackages = next
+                                    },
+                                )
+                                if (idx < lastIndex) {
                                     HorizontalDivider(
                                         modifier = Modifier.padding(start = 62.dp, end = 16.dp),
                                         thickness = 0.5.dp,
@@ -372,6 +587,83 @@ fun AccessControlScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AccessControlAppRow(
+    entry: InstalledAppEntry,
+    checked: Boolean,
+    iconCache: java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>,
+    onToggle: (Boolean) -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    val context = LocalContext.current
+    val iconBitmap by produceState<ImageBitmap?>(
+        initialValue = iconCache[entry.packageName],
+        key1 = entry.packageName,
+    ) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    val drawable = context.packageManager.getApplicationIcon(entry.packageName)
+                    drawableToBitmap(drawable).asImageBitmap().also { bmp ->
+                        iconCache[entry.packageName] = bmp
+                    }
+                }.getOrNull()
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .iosRowClickable { onToggle(!checked) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val bmp = iconBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(palette.raisedFill),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Apps, null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.label,
+                color = palette.textPrimary,
+                fontSize = 15.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = entry.packageName,
+                color = palette.textSecondary,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        IosSwitch(
+            checked = checked,
+            onCheckedChange = onToggle,
+        )
     }
 }
 
@@ -738,10 +1030,10 @@ fun OverrideSettingsScreen(
             LogMessage.Level.Info,
             LogMessage.Level.Debug,
         )
-        IosActionSheet(
+        IosOptionSheet(
             title = "日志级别",
             items = options.map { lv ->
-                IosActionItem(
+                IosOptionItem(
                     title = ClashViewModel.localizeKernelLogLevel(lv),
                     selected = logLevel == lv,
                     onClick = { logLevel = lv },
@@ -752,10 +1044,10 @@ fun OverrideSettingsScreen(
     }
 
     if (showProcessMenu) {
-        IosActionSheet(
+        IosOptionSheet(
             title = "进程匹配模式",
             items = ConfigurationOverride.FindProcessMode.entries.map { mode ->
-                IosActionItem(
+                IosOptionItem(
                     title = mode.name,
                     selected = findProcessMode == mode,
                     onClick = { findProcessMode = mode },
@@ -766,7 +1058,7 @@ fun OverrideSettingsScreen(
     }
 
     if (showResetConfirm) {
-        IosAlertDialog(
+        IosConfirmSheet(
             title = "清空配置覆写",
             message = "确定清除全部已保存的覆写参数吗？",
             confirmText = "清空",
@@ -895,6 +1187,7 @@ fun ProfileFilesScreen(
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val client = remember(context) { FilesClient(context) }
 
@@ -1076,7 +1369,7 @@ fun ProfileFilesScreen(
     selectedFile?.let { file ->
         val actions = buildList {
             add(
-                IosActionItem(
+                IosOptionItem(
                     title = "使用外部应用打开",
                     icon = Icons.Rounded.OpenInNew,
                     onClick = {
@@ -1093,7 +1386,7 @@ fun ProfileFilesScreen(
                 ),
             )
             add(
-                IosActionItem(
+                IosOptionItem(
                     title = "导出副本",
                     icon = Icons.Rounded.Download,
                     onClick = {
@@ -1104,7 +1397,7 @@ fun ProfileFilesScreen(
             )
             if (isEditable) {
                 add(
-                    IosActionItem(
+                    IosOptionItem(
                         title = "从本地文件替换",
                         icon = Icons.Rounded.UploadFile,
                         onClick = {
@@ -1115,7 +1408,7 @@ fun ProfileFilesScreen(
                 )
                 if (!file.id.endsWith("config.yaml")) {
                     add(
-                        IosActionItem(
+                        IosOptionItem(
                             title = "删除文件",
                             icon = Icons.Rounded.DeleteOutline,
                             destructive = true,
@@ -1125,7 +1418,7 @@ fun ProfileFilesScreen(
                 }
             }
         }
-        IosActionSheet(
+        IosOptionSheet(
             title = file.name,
             items = actions,
             onDismiss = { selectedFile = null },
@@ -1133,7 +1426,7 @@ fun ProfileFilesScreen(
     }
 
     deleteFileTarget?.let { file ->
-        IosAlertDialog(
+        IosConfirmSheet(
             title = "删除文件",
             message = "确定删除「${file.name}」吗？此操作无法撤销。",
             confirmText = "删除",

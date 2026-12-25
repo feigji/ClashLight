@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -91,8 +94,11 @@ fun RulesScreen(
     state: ClashUiState,
     onBack: (() -> Unit)?,
     onRefreshRules: () -> Unit,
-    onOpenProxies: () -> Unit,
+    onOpenProxies: (targetGroup: String?) -> Unit,
     onUpdateProvider: (Provider) -> Unit,
+    isSheetClose: Boolean = false,
+    showSheetGrabber: Boolean = false,
+    headerDragModifier: Modifier = Modifier,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
@@ -179,13 +185,17 @@ fun RulesScreen(
                     onBack = { selectedBucket = null },
                     centeredTitle = true,
                     maxContentWidth = layout.detailMaxWidth,
+                    isSheetClose = false,
+                    showSheetGrabber = showSheetGrabber,
+                    headerDragModifier = headerDragModifier,
                 )
 
+                val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 IosBounceLazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(
                         top = 12.dp,
-                        bottom = layout.bottomBarClearance,
+                        bottom = if (showSheetGrabber) 32.dp + navBarBottom else layout.bottomBarClearance + navBarBottom,
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -195,7 +205,7 @@ fun RulesScreen(
                                 Box(modifier = Modifier.padding(horizontal = layout.horizontalPadding)) {
                                     ClashCard(
                                         cornerRadius = ClashMetrics.RadiusGroupedCard,
-                                        onClick = onOpenProxies,
+                                        onClick = { onOpenProxies(target) },
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -294,6 +304,9 @@ fun RulesScreen(
                         onBack = onBack,
                         centeredTitle = onBack != null,
                         maxContentWidth = layout.detailMaxWidth,
+                        isSheetClose = isSheetClose,
+                        showSheetGrabber = showSheetGrabber,
+                        headerDragModifier = headerDragModifier,
                         actions = {
                             IosCircleIconButton(onClick = onRefreshRules) {
                                 Icon(
@@ -308,9 +321,10 @@ fun RulesScreen(
 
                     if (debouncedQuery.isNotEmpty()) {
                         // Live Search Results (ClashRulesSystemList.swift:109-145: cap 50 rows)
+                        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         IosBounceLazyColumn(
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
+                            contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp + navBarBottom),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             item(key = "search_header") {
@@ -596,7 +610,11 @@ fun RulesScreen(
                                         }
                                     }
 
-                                    Spacer(modifier = Modifier.height(104.dp))
+                                    Spacer(
+                                        modifier = Modifier
+                                            .navigationBarsPadding()
+                                            .height(104.dp),
+                                    )
                                 }
                             }
                         }

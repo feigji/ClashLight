@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -113,6 +116,10 @@ fun ProxiesScreen(
     onSortChange: (ProxySort) -> Unit,
     onDensityChange: (ProxyRowDensity) -> Unit,
     onExcludeNotSelectableChange: (Boolean) -> Unit,
+    isSheetClose: Boolean = false,
+    showSheetGrabber: Boolean = false,
+    headerDragModifier: Modifier = Modifier,
+    initialFocusGroup: String? = null,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
@@ -130,9 +137,13 @@ fun ProxiesScreen(
 
     // ClashPlatformLayout.proxiesKeepsOneGroupOpen = true on iOS (ClashProxiesView.swift:2842-2863;
     // HomePresentation.swift:799-803 globalToOpen opens GLOBAL in Global mode)
-    LaunchedEffect(visibleGroupNames, state.outboundMode) {
+    LaunchedEffect(visibleGroupNames, state.outboundMode, initialFocusGroup) {
         if (!isSearching && !userFoldedAll && visibleGroupNames.isNotEmpty()) {
-            if (state.outboundMode == TunnelState.Mode.Global && "GLOBAL" in visibleGroupNames && "GLOBAL" !in expandedGroups && lastExpandedGroup == null) {
+            val requested = initialFocusGroup?.takeIf { it in visibleGroupNames }
+            if (requested != null) {
+                expandedGroups = setOf(requested)
+                lastExpandedGroup = requested
+            } else if (state.outboundMode == TunnelState.Mode.Global && "GLOBAL" in visibleGroupNames && "GLOBAL" !in expandedGroups && lastExpandedGroup == null) {
                 expandedGroups = setOf("GLOBAL")
                 lastExpandedGroup = "GLOBAL"
             } else if (expandedGroups.none { it in visibleGroupNames }) {
@@ -203,6 +214,9 @@ fun ProxiesScreen(
             onBack = onBack,
             centeredTitle = false,
             maxContentWidth = layout.detailMaxWidth,
+            isSheetClose = isSheetClose,
+            showSheetGrabber = showSheetGrabber,
+            headerDragModifier = headerDragModifier,
             titleTrailing = if (sweep != null) {
                 {
                     Surface(
@@ -425,12 +439,13 @@ fun ProxiesScreen(
                 )
             }
             else -> {
+                val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 IosBounceLazyColumn(
                     modifier = Modifier.weight(1f),
                     state = listState,
                     contentPadding = PaddingValues(
                         top = ClashMetrics.SpacingCompact,
-                        bottom = layout.bottomBarClearance,
+                        bottom = if (isSheetClose) 32.dp + navBarBottom else layout.bottomBarClearance + navBarBottom,
                     ),
                     verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
                 ) {
@@ -573,7 +588,7 @@ fun ProxiesScreen(
         }
     }
 
-    // iOS Display Options Sheet (ClashProxiesDisplayOptionsView, ClashProxiesView.swift:4156-4323)
+    // iOS Display Options Sheet (ClashProxiesDisplayOptionsView, ClashProxiesView.swift:4156-4345)
     if (showDisplayOptions) {
         IosModalSheet(
             title = "显示选项",
@@ -600,8 +615,6 @@ fun ProxiesScreen(
                         )
                     }
 
-                    HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "节点行样式",
@@ -616,33 +629,36 @@ fun ProxiesScreen(
                             onSelect = { idx -> onDensityChange(densities[idx]) },
                         )
                     }
+                }
+            }
 
-                    HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .iosRowClickable { onExcludeNotSelectableChange(!state.proxyExcludeNotSelectable) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "隐藏不可切换分组",
-                                color = palette.textPrimary,
-                                fontSize = 15.5.sp,
-                            )
-                            Text(
-                                text = "仅显示支持手动选节点的策略组",
-                                color = palette.textSecondary,
-                                fontSize = 12.5.sp,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        IosSwitch(
-                            checked = state.proxyExcludeNotSelectable,
-                            onCheckedChange = onExcludeNotSelectableChange,
+            ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .iosRowClickable { onExcludeNotSelectableChange(!state.proxyExcludeNotSelectable) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "隐藏不可切换分组",
+                            color = palette.textPrimary,
+                            fontSize = 16.sp,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "仅显示支持手动选节点的策略组",
+                            color = palette.textSecondary,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
                         )
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    IosSwitch(
+                        checked = state.proxyExcludeNotSelectable,
+                        onCheckedChange = onExcludeNotSelectableChange,
+                    )
                 }
             }
         }

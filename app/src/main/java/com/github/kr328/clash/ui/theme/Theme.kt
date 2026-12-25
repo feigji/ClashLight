@@ -87,7 +87,8 @@ object ClashMetrics {
 object ClashColors {
     // Light palette (UIColor.systemGroupedBackground / secondarySystemGroupedBackground)
     val CanvasLight = Color(0xFFF2F2F7)
-    val SidebarLight = Color(0xFFEBF0F6)
+    // Exact iPad NavigationSplitView sidebar tint measured from iOS reference (#E1E6F0; no vertical divider needed)
+    val SidebarLight = Color(0xFFE1E6F0)
     val CardLight = Color(0xFFFFFFFF)
     val RaisedFillLight = Color(0x1F767680) // UIColor.tertiarySystemFill
     // iOS ClashCardSurface: separator (rgba(60,60,67,0.29)) * 0.16 ≈ 0.046 alpha (eliminates plastic outline)
@@ -103,7 +104,7 @@ object ClashColors {
     // Dark palette (UIColor.systemGroupedBackground dark / secondarySystemGroupedBackground dark)
     val CanvasDark = Color(0xFF0B0B0D)
     val CanvasPureBlack = Color(0xFF000000)
-    val SidebarDark = Color(0xFF141417)
+    val SidebarDark = Color(0xFF16161A)
     val CardDark = Color(0xFF1C1C1E)
     val RaisedFillDark = Color(0xFF2C2C2E)
     val CardHairlineDark = Color(0x1FFFFFFF)

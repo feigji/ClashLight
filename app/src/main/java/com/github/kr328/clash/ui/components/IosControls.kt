@@ -1,8 +1,8 @@
 package com.github.kr328.clash.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -20,19 +20,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.mandatorySystemGestures
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,16 +54,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -73,12 +86,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 /**
  * Ripple-free iOS row press highlight (subtle quaternary overlay on touch, zero Material ripple).
@@ -440,8 +452,61 @@ fun IosInlineFieldRow(
 }
 
 /**
- * iOS-style Modal Sheet with bottom spring slide-in, real interactive drag-to-dismiss grabber & header,
- * grouped canvas, and top Cancel / Title / Done bar.
+ * Content-pane-scoped sheet host controller.
+ * Keeps all bottom sheets inside the main content pane (never overlapping tablet landscape sidebar)
+ * and guarantees reliable WindowInsets (status bar, gesture navigation bar, IME) without Android Dialog windows.
+ */
+internal class IosSheetEntry(
+    val id: String,
+    initialRender: @Composable () -> Unit,
+) {
+    var render by mutableStateOf(initialRender)
+}
+
+@Stable
+class IosSheetOverlayController {
+    internal val entries = mutableStateListOf<IosSheetEntry>()
+
+    internal fun upsert(id: String, render: @Composable () -> Unit) {
+        val existing = entries.firstOrNull { it.id == id }
+        if (existing != null) {
+            existing.render = render
+        } else {
+            entries.add(IosSheetEntry(id, render))
+        }
+    }
+
+    internal fun remove(id: String) {
+        entries.removeAll { it.id == id }
+    }
+}
+
+val LocalIosSheetController = compositionLocalOf<IosSheetOverlayController?> { null }
+
+/**
+ * Renders all registered full-width Apple bottom sheets strictly within the main content area.
+ */
+@Composable
+fun IosSheetOverlayHost(
+    controller: IosSheetOverlayController,
+    modifier: Modifier = Modifier,
+) {
+    if (controller.entries.isEmpty()) return
+    Box(modifier = modifier.fillMaxSize()) {
+        controller.entries.forEach { entry ->
+            key(entry.id) {
+                entry.render()
+            }
+        }
+    }
+}
+
+/**
+ * Unified Apple-style full-width bottom sheet matching Configuration Center:
+ * - Full width of the content pane (never covers tablet landscape sidebar)
+ * - Same spring curve (ProfileCenterSheetSpring) & smooth dismiss curve (ProfileCenterDismissTween)
+ * - Synced draw-phase scrim, rounded top corners (28dp), grabber handle, interactive drag-to-dismiss
+ * - Reliable status-bar max ceiling, IME padding, gesture navigation bar padding, and scrollable body
  */
 @Composable
 fun IosModalSheet(
@@ -451,6 +516,51 @@ fun IosModalSheet(
     confirmText: String? = null,
     confirmEnabled: Boolean = true,
     onConfirm: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val controller = LocalIosSheetController.current
+    val sheetId = remember { UUID.randomUUID().toString() }
+
+    val latestTitle by rememberUpdatedState(title)
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val latestCancelText by rememberUpdatedState(cancelText)
+    val latestConfirmText by rememberUpdatedState(confirmText)
+    val latestConfirmEnabled by rememberUpdatedState(confirmEnabled)
+    val latestOnConfirm by rememberUpdatedState(onConfirm)
+    val latestContent by rememberUpdatedState(content)
+
+    val renderSheet: @Composable () -> Unit = remember {
+        {
+            IosSheetSurfaceContent(
+                title = latestTitle,
+                cancelText = latestCancelText,
+                confirmText = latestConfirmText,
+                confirmEnabled = latestConfirmEnabled,
+                onDismiss = { latestOnDismiss() },
+                onConfirm = latestOnConfirm,
+                content = latestContent,
+            )
+        }
+    }
+
+    if (controller != null) {
+        DisposableEffect(controller, sheetId) {
+            controller.upsert(sheetId, renderSheet)
+            onDispose { controller.remove(sheetId) }
+        }
+    } else {
+        renderSheet()
+    }
+}
+
+@Composable
+private fun IosSheetSurfaceContent(
+    title: String,
+    cancelText: String,
+    confirmText: String?,
+    confirmEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (() -> Unit)?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalClashPalette.current
@@ -464,376 +574,12 @@ fun IosModalSheet(
 
     val minDismissDragPx = with(density) { 110.dp.toPx() }
     val flingDismissVelocityPx = with(density) { 900.dp.toPx() }
-    val maxUpwardOverdragPx = with(density) { 26.dp.toPx() }
-
-    LaunchedEffect(Unit) {
-        revealProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = IosMotion.sheetSpring(),
-        )
-    }
-
-    fun requestDismiss() {
-        if (isDismissing) return
-        isDismissing = true
-        scope.launch {
-            revealProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-            )
-            onDismiss()
-        }
-    }
-
-    val dragState = rememberDraggableState { delta ->
-        if (isDismissing) return@rememberDraggableState
-        scope.launch {
-            val current = dragOffsetPx.value
-            val next = if (current + delta >= 0f) {
-                current + delta
-            } else {
-                (current + delta * 0.22f).coerceAtLeast(-maxUpwardOverdragPx)
-            }
-            dragOffsetPx.snapTo(next)
-        }
-    }
-
-    Dialog(
-        onDismissRequest = ::requestDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        val dragFraction = (dragOffsetPx.value / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 0.85f)
-        val scrimAlpha = (0.42f * revealProgress.value * (1f - dragFraction)).coerceIn(0f, 0.42f)
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = ::requestDismiss,
-                ),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 560.dp)
-                    .imePadding()
-                    .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
-                    .graphicsLayer {
-                        val baseSlide = (1f - revealProgress.value) * sheetHeightPx
-                        translationY = baseSlide + dragOffsetPx.value
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = palette.canvas,
-                border = BorderStroke(0.5.dp, palette.cardBorder),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding(),
-                ) {
-                    // Draggable iOS grabber + navigation bar handle region
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .draggable(
-                                state = dragState,
-                                orientation = Orientation.Vertical,
-                                onDragStopped = { velocity ->
-                                    if (isDismissing) return@draggable
-                                    val threshold = minOf(sheetHeightPx * 0.28f, minDismissDragPx)
-                                    if (dragOffsetPx.value > threshold || velocity > flingDismissVelocityPx) {
-                                        isDismissing = true
-                                        scope.launch {
-                                            dragOffsetPx.animateTo(
-                                                targetValue = sheetHeightPx,
-                                                initialVelocity = velocity.coerceAtLeast(0f),
-                                                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-                                            )
-                                            onDismiss()
-                                        }
-                                    } else {
-                                        scope.launch {
-                                            dragOffsetPx.animateTo(
-                                                targetValue = 0f,
-                                                animationSpec = IosMotion.sheetSpring(),
-                                            )
-                                        }
-                                    }
-                                },
-                            ),
-                    ) {
-                        // iOS grabber handle
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp, bottom = 4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 38.dp, height = 5.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.textTertiary.copy(alpha = 0.5f)),
-                            )
-                        }
-
-                        // iOS sheet navigation bar: Cancel | Title | Done
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .padding(horizontal = 16.dp),
-                        ) {
-                            Text(
-                                text = cancelText,
-                                color = palette.accent,
-                                fontSize = 16.5.sp,
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .iosPressScaleClickable(pressedScale = 0.92f, onClick = ::requestDismiss)
-                                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                            )
-
-                            Text(
-                                text = title,
-                                color = palette.textPrimary,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(horizontal = 72.dp),
-                            )
-
-                            if (!confirmText.isNullOrBlank() && onConfirm != null) {
-                                Text(
-                                    text = confirmText,
-                                    color = if (confirmEnabled) palette.accent else palette.textTertiary,
-                                    fontSize = 16.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .align(Alignment.CenterEnd)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .iosPressScaleClickable(
-                                            enabled = confirmEnabled,
-                                            pressedScale = 0.92f,
-                                            onClick = onConfirm,
-                                        )
-                                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
-                        content = content,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Authentic iOS UIAlertController (.alert):
- * - 282dp rounded-14dp card with 0.5dp hairlines
- * - Spring pop-in scale (1.08 -> 1.0) & fade
- * - Tapping the backdrop scrim DOES NOT dismiss (standard iOS alert behavior)
- */
-@Composable
-fun IosAlertDialog(
-    title: String,
-    message: String,
-    confirmText: String,
-    cancelText: String = "取消",
-    isDestructive: Boolean = false,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    val palette = LocalClashPalette.current
-    val scope = rememberCoroutineScope()
-    val revealProgress = remember { Animatable(0f) }
-    var isDismissing by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        revealProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = IosMotion.compactControlSpring(),
-        )
-    }
-
-    fun requestDismiss() {
-        if (isDismissing) return
-        isDismissing = true
-        scope.launch {
-            revealProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
-            )
-            onDismiss()
-        }
-    }
-
-    Dialog(
-        onDismissRequest = ::requestDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnClickOutside = false,
-            dismissOnBackPress = true,
-        ),
-    ) {
-        val progress = revealProgress.value.coerceIn(0f, 1.2f)
-        val alertScale = 1.08f - 0.08f * progress
-        val contentAlpha = progress.coerceIn(0f, 1f)
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f * contentAlpha)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Surface(
-                modifier = Modifier
-                    .width(282.dp)
-                    .graphicsLayer {
-                        scaleX = alertScale
-                        scaleY = alertScale
-                        alpha = contentAlpha
-                    },
-                shape = RoundedCornerShape(14.dp),
-                color = palette.card,
-                border = BorderStroke(0.5.dp, palette.cardBorder),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = title,
-                            color = palette.textPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                        )
-                        Text(
-                            text = message,
-                            color = palette.textSecondary,
-                            fontSize = 13.5.sp,
-                            lineHeight = 18.5.sp,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-
-                    HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(45.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .iosRowClickable(onClick = ::requestDismiss),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = cancelText,
-                                color = palette.accent,
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.Normal,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .width(0.5.dp)
-                                .fillMaxHeight()
-                                .background(palette.divider),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .iosRowClickable(onClick = onConfirm),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = confirmText,
-                                color = if (isDestructive) ClashColors.StatusRed else palette.accent,
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-data class IosActionItem(
-    val title: String,
-    val subtitle: String? = null,
-    val icon: ImageVector? = null,
-    val selected: Boolean = false,
-    val destructive: Boolean = false,
-    val onClick: () -> Unit,
-)
-
-/**
- * Authentic iOS Action / Picker Sheet with bottom spring slide-in and vertical drag-to-dismiss.
- * Replaces Material DropdownMenu.
- */
-@Composable
-fun IosActionSheet(
-    title: String? = null,
-    items: List<IosActionItem>,
-    onDismiss: () -> Unit,
-    cancelText: String = "取消",
-) {
-    val palette = LocalClashPalette.current
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-
-    val revealProgress = remember { Animatable(0f) }
-    val dragOffsetPx = remember { Animatable(0f) }
-    var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 280.dp.toPx() }) }
-    var isDismissing by remember { mutableStateOf(false) }
-
-    val minDismissDragPx = with(density) { 90.dp.toPx() }
-    val flingDismissVelocityPx = with(density) { 850.dp.toPx() }
     val maxUpwardOverdragPx = with(density) { 20.dp.toPx() }
 
     LaunchedEffect(Unit) {
         revealProgress.animateTo(
             targetValue = 1f,
-            animationSpec = IosMotion.sheetSpring(),
+            animationSpec = IosMotion.ProfileCenterSheetSpring,
         )
     }
 
@@ -843,11 +589,15 @@ fun IosActionSheet(
         scope.launch {
             revealProgress.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
+                animationSpec = IosMotion.ProfileCenterDismissTween(),
             )
             onDismiss()
             afterDismiss?.invoke()
         }
+    }
+
+    BackHandler(enabled = !isDismissing) {
+        requestDismiss()
     }
 
     val dragState = rememberDraggableState { delta ->
@@ -857,187 +607,307 @@ fun IosActionSheet(
             val next = if (current + delta >= 0f) {
                 current + delta
             } else {
-                (current + delta * 0.22f).coerceAtLeast(-maxUpwardOverdragPx)
+                (current + delta * 0.18f).coerceAtLeast(-maxUpwardOverdragPx)
             }
             dragOffsetPx.snapTo(next)
         }
     }
 
-    Dialog(
-        onDismissRequest = { requestDismiss() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        val dragFraction = (dragOffsetPx.value / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 0.85f)
-        val scrimAlpha = (0.42f * revealProgress.value * (1f - dragFraction)).coerceIn(0f, 0.42f)
+    val headerDragModifier = Modifier.draggable(
+        state = dragState,
+        orientation = Orientation.Vertical,
+        onDragStopped = { velocity ->
+            if (isDismissing) return@draggable
+            val threshold = minOf(sheetHeightPx * 0.24f, minDismissDragPx)
+            if (dragOffsetPx.value > threshold || velocity > flingDismissVelocityPx) {
+                isDismissing = true
+                scope.launch {
+                    dragOffsetPx.animateTo(
+                        targetValue = sheetHeightPx,
+                        initialVelocity = velocity.coerceAtLeast(0f),
+                        animationSpec = IosMotion.ProfileCenterDismissTween(),
+                    )
+                    onDismiss()
+                }
+            } else {
+                scope.launch {
+                    dragOffsetPx.animateTo(
+                        targetValue = 0f,
+                        animationSpec = IosMotion.ProfileCenterSheetSpring,
+                    )
+                }
+            }
+        },
+    )
 
-        Box(
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val dragFraction = (dragOffsetPx.value / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                val alpha = (0.42f * revealProgress.value * (1f - dragFraction)).coerceIn(0f, 0.42f)
+                drawRect(Color.Black.copy(alpha = alpha))
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { requestDismiss() },
+            ),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Surface(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 24.dp)
+                .imePadding()
+                .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
+                .graphicsLayer {
+                    val baseSlide = (1f - revealProgress.value) * sheetHeightPx
+                    translationY = (baseSlide + dragOffsetPx.value).coerceAtLeast(-maxUpwardOverdragPx)
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = { requestDismiss() },
+                    onClick = {},
                 ),
-            contentAlignment = Alignment.BottomCenter,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = palette.canvas,
+            border = BorderStroke(0.5.dp, palette.cardBorder),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 500.dp)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
-                    .graphicsLayer {
-                        val baseSlide = (1f - revealProgress.value) * (sheetHeightPx + 40f)
-                        translationY = baseSlide + dragOffsetPx.value
-                    }
-                    .draggable(
-                        state = dragState,
-                        orientation = Orientation.Vertical,
-                        onDragStopped = { velocity ->
-                            if (isDismissing) return@draggable
-                            val threshold = minOf(sheetHeightPx * 0.28f, minDismissDragPx)
-                            if (dragOffsetPx.value > threshold || velocity > flingDismissVelocityPx) {
-                                isDismissing = true
-                                scope.launch {
-                                    dragOffsetPx.animateTo(
-                                        targetValue = sheetHeightPx + 40f,
-                                        initialVelocity = velocity.coerceAtLeast(0f),
-                                        animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
-                                    )
-                                    onDismiss()
-                                }
-                            } else {
-                                scope.launch {
-                                    dragOffsetPx.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = IosMotion.sheetSpring(),
-                                    )
-                                }
-                            }
-                        },
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .union(WindowInsets.mandatorySystemGestures)
+                            .union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
                     ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = palette.card,
-                    border = BorderStroke(0.5.dp, palette.cardBorder),
+                // Draggable grabber + Apple sheet navigation header
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(headerDragModifier),
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // Subtle grabber pill indicating drag-to-dismiss
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp, bottom = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp, bottom = if (title.isNullOrBlank()) 4.dp else 0.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 34.dp, height = 4.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.textTertiary.copy(alpha = 0.42f)),
-                            )
-                        }
-                        if (!title.isNullOrBlank()) {
+                                .size(width = 36.dp, height = 5.dp)
+                                .clip(CircleShape)
+                                .background(palette.textTertiary.copy(alpha = 0.45f)),
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Text(
+                            text = cancelText,
+                            color = palette.accent,
+                            fontSize = 16.5.sp,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .clip(RoundedCornerShape(8.dp))
+                                .iosPressScaleClickable(pressedScale = 0.92f) { requestDismiss() }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                        )
+
+                        Text(
+                            text = title,
+                            color = palette.textPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 72.dp),
+                        )
+
+                        if (!confirmText.isNullOrBlank() && onConfirm != null) {
                             Text(
-                                text = title,
-                                color = palette.textSecondary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                textAlign = TextAlign.Center,
+                                text = confirmText,
+                                color = if (confirmEnabled) palette.accent else palette.textTertiary,
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .align(Alignment.CenterEnd)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .iosPressScaleClickable(
+                                        enabled = confirmEnabled,
+                                        pressedScale = 0.92f,
+                                        onClick = onConfirm,
+                                    )
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
                             )
-                            HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-                        }
-                        items.forEachIndexed { idx, item ->
-                            val tint = when {
-                                item.destructive -> ClashColors.StatusRed
-                                item.selected -> palette.accent
-                                else -> palette.textPrimary
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .iosRowClickable {
-                                        onDismiss()
-                                        item.onClick()
-                                    }
-                                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                if (item.icon != null) {
-                                    Icon(
-                                        imageVector = item.icon,
-                                        contentDescription = null,
-                                        tint = if (item.destructive) ClashColors.StatusRed else palette.accent,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.title,
-                                        color = tint,
-                                        fontSize = 16.5.sp,
-                                        fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                    if (!item.subtitle.isNullOrBlank()) {
-                                        Text(
-                                            text = item.subtitle,
-                                            color = palette.textSecondary,
-                                            fontSize = 12.5.sp,
-                                        )
-                                    }
-                                }
-                                if (item.selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = palette.accent,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                            }
-                            if (idx < items.lastIndex) {
-                                HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-                            }
                         }
                     }
                 }
 
-                Surface(
+                HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
+
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .iosRowClickable(onClick = { requestDismiss() }),
-                    shape = RoundedCornerShape(16.dp),
-                    color = palette.card,
-                    border = BorderStroke(0.5.dp, palette.cardBorder),
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                    content = content,
+                )
+            }
+        }
+    }
+}
+
+data class IosOptionItem(
+    val title: String,
+    val subtitle: String? = null,
+    val icon: ImageVector? = null,
+    val selected: Boolean = false,
+    val destructive: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+/**
+ * Unified full-width Apple-style picker / option sheet.
+ */
+@Composable
+fun IosOptionSheet(
+    title: String,
+    items: List<IosOptionItem>,
+    onDismiss: () -> Unit,
+    subtitle: String? = null,
+    cancelText: String = "取消",
+) {
+    val palette = LocalClashPalette.current
+    IosModalSheet(
+        title = title,
+        cancelText = cancelText,
+        onDismiss = onDismiss,
+    ) {
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                color = palette.textSecondary,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+            items.forEachIndexed { idx, item ->
+                val tint = when {
+                    item.destructive -> ClashColors.StatusRed
+                    item.selected -> palette.accent
+                    else -> palette.textPrimary
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .iosRowClickable {
+                            onDismiss()
+                            item.onClick()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        text = cancelText,
-                        color = palette.accent,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 15.dp),
+                    if (item.icon != null) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = null,
+                            tint = if (item.destructive) ClashColors.StatusRed else palette.accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            color = tint,
+                            fontSize = 16.5.sp,
+                            fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                        if (!item.subtitle.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = item.subtitle,
+                                color = palette.textSecondary,
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                            )
+                        }
+                    }
+                    if (item.selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                if (idx < items.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        thickness = 0.5.dp,
+                        color = palette.divider,
                     )
                 }
             }
         }
+    }
+}
+
+/**
+ * Unified full-width Apple-style confirmation sheet (replaces centered dialogs so every modal uses
+ * the same bottom-up sheet language across the entire app).
+ */
+@Composable
+fun IosConfirmSheet(
+    title: String,
+    message: String,
+    confirmText: String,
+    cancelText: String = "取消",
+    isDestructive: Boolean = false,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    IosModalSheet(
+        title = title,
+        cancelText = cancelText,
+        onDismiss = onDismiss,
+    ) {
+        ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+            Text(
+                text = message,
+                color = palette.textSecondary,
+                fontSize = 14.5.sp,
+                lineHeight = 20.5.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+            )
+        }
+        IosPrimaryButton(
+            text = confirmText,
+            containerColor = if (isDestructive) ClashColors.StatusRed else palette.accent,
+            onClick = {
+                onDismiss()
+                onConfirm()
+            },
+        )
     }
 }

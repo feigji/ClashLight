@@ -108,7 +108,8 @@ object LogRedactor {
         coreVersion: String,
         outboundMode: TunnelState.Mode,
         kernelLogLevel: LogMessage.Level?,
-        activityRecordingEnabled: Boolean,
+        logRecordingEnabled: Boolean,
+        logRetentionDays: Int = 7,
         liveLogs: List<LogMessage>,
         connections: List<CoreConnectionItem>,
         requestHistory: List<CoreRequestHistoryItem>,
@@ -125,7 +126,8 @@ object LogRedactor {
         sb.appendLine("core_version: $coreVersion")
         sb.appendLine("outbound_mode: ${outboundMode.name}")
         sb.appendLine("kernel_log_level: ${kernelLogLevel?.name ?: "FollowProfile"}")
-        sb.appendLine("activity_recording: $activityRecordingEnabled")
+        sb.appendLine("log_recording: $logRecordingEnabled")
+        sb.appendLine("log_retention_days: $logRetentionDays")
         sb.appendLine("kernel_log_entries: ${liveLogs.size}")
         sb.appendLine("active_connections: ${connections.size}")
         sb.appendLine("request_history_entries: ${requestHistory.size}")

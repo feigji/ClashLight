@@ -14,6 +14,32 @@ enum class ProxyRowDensity(val label: String) {
     Compact("紧凑"),
 }
 
+/** Matches iOS ClashLogRetention (ClashLogStore.swift:89-112): 1 day / 7 days / 30 days. */
+enum class LogRetention(val days: Int, val label: String) {
+    OneDay(1, "1 天"),
+    SevenDays(7, "7 天"),
+    ThirtyDays(30, "30 天"),
+    ;
+
+    companion object {
+        fun fromDays(days: Int): LogRetention = entries.firstOrNull { it.days == days } ?: SevenDays
+    }
+}
+
+/** Matches iOS ClashActivityLogSeverity display filter (ClashActivityDetailViews.swift:1933-1980). */
+enum class LogSeverityFilter(val key: String, val label: String) {
+    All("all", "全部级别"),
+    Debug("debug", "调试及以上"),
+    Info("info", "信息及以上"),
+    Warning("warning", "警告及以上"),
+    Error("error", "仅错误"),
+    ;
+
+    companion object {
+        fun fromKey(key: String?): LogSeverityFilter = entries.firstOrNull { it.key == key } ?: All
+    }
+}
+
 class ClashLightPrefs(context: Context) {
     private val sp = context.getSharedPreferences("clashlight_ui", Context.MODE_PRIVATE)
 
@@ -72,11 +98,25 @@ class ClashLightPrefs(context: Context) {
             sp.edit().putBoolean(KEY_CLOSE_ON_SWITCH, value).apply()
         }
 
-    /** Matches iOS ClashLogSettings.defaultRecording = false (ClashLogStore.swift:131-135). */
-    var activityRecordingEnabled: Boolean
-        get() = sp.getBoolean(KEY_ACTIVITY_RECORDING, false)
+    /** Matches iOS ClashLogSettings.defaultRecording = false (ClashLogStore.swift:128-140). */
+    var logRecordingEnabled: Boolean
+        get() = sp.getBoolean(KEY_LOG_RECORDING, false)
         set(value) {
-            sp.edit().putBoolean(KEY_ACTIVITY_RECORDING, value).apply()
+            sp.edit().putBoolean(KEY_LOG_RECORDING, value).apply()
+        }
+
+    /** Matches iOS ClashLogSettings.retention default = .sevenDays (ClashLogStore.swift:158-162). */
+    var logRetention: LogRetention
+        get() = LogRetention.fromDays(sp.getInt(KEY_LOG_RETENTION_DAYS, LogRetention.SevenDays.days))
+        set(value) {
+            sp.edit().putInt(KEY_LOG_RETENTION_DAYS, value.days).apply()
+        }
+
+    /** Matches iOS ClashLogSettings.severityFilterKey = "logs.levels" (ClashLogStore.swift:175-190). */
+    var logSeverityFilter: LogSeverityFilter
+        get() = LogSeverityFilter.fromKey(sp.getString(KEY_LOG_SEVERITY_FILTER, LogSeverityFilter.All.key))
+        set(value) {
+            sp.edit().putString(KEY_LOG_SEVERITY_FILTER, value.key).apply()
         }
 
     companion object {
@@ -88,6 +128,8 @@ class ClashLightPrefs(context: Context) {
         private const val KEY_PROXY_DENSITY = "proxy_row_density"
         private const val KEY_DELAY_TEST_URL = "delay_test_url"
         private const val KEY_CLOSE_ON_SWITCH = "close_connections_on_switch"
-        private const val KEY_ACTIVITY_RECORDING = "activity_recording_enabled"
+        private const val KEY_LOG_RECORDING = "activity_recording_enabled"
+        private const val KEY_LOG_RETENTION_DAYS = "logs_retention_days"
+        private const val KEY_LOG_SEVERITY_FILTER = "logs_severity_filter"
     }
 }

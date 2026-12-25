@@ -5,6 +5,8 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
@@ -42,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -64,6 +68,9 @@ import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.ui.components.ClashFeedbackBanner
 import com.github.kr328.clash.ui.components.FloatingCapsuleTabBar
 import com.github.kr328.clash.ui.components.IosMotion
+import com.github.kr328.clash.ui.components.IosSheetOverlayController
+import com.github.kr328.clash.ui.components.IosSheetOverlayHost
+import com.github.kr328.clash.ui.components.LocalIosSheetController
 import com.github.kr328.clash.ui.components.MainTab
 import com.github.kr328.clash.ui.layout.ClashTabletSidebar
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
@@ -120,16 +127,25 @@ private object Routes {
     const val ABOUT = "about"
 }
 
+private enum class HomePageSheet {
+    Profiles,
+    Proxies,
+    Rules,
+}
+
 private fun sidebarSelectionForRoute(
     route: String?,
     selectedTab: MainTab,
+    sharedRouteOrigin: SidebarDestination,
 ): SidebarDestination = when (route) {
     Routes.PROXIES -> SidebarDestination.Proxies
     Routes.RULES -> SidebarDestination.Rules
     Routes.ACTIVITY -> SidebarDestination.Activity
-    Routes.PROFILES -> SidebarDestination.Profiles
-    Routes.LAN_SHARE, Routes.DNS_QUERY, Routes.RUNTIME, Routes.PROVIDERS -> SidebarDestination.Tools
-    Routes.VPN_SETTINGS, Routes.ACCESS_CONTROL, Routes.DNS_SETTINGS, Routes.OVERRIDE_SETTINGS,
+    Routes.PROFILES, Routes.PROFILE_FILES -> SidebarDestination.Profiles
+    Routes.LAN_SHARE, Routes.RUNTIME, Routes.PROVIDERS -> SidebarDestination.Tools
+    Routes.DNS_QUERY, Routes.DNS_SETTINGS -> sharedRouteOrigin
+    Routes.OVERRIDE_SETTINGS -> if (sharedRouteOrigin == SidebarDestination.Profiles) SidebarDestination.Profiles else SidebarDestination.More
+    Routes.VPN_SETTINGS, Routes.ACCESS_CONTROL,
     Routes.CLIENT_SETTINGS, Routes.APPEARANCE, Routes.GEO_RESOURCES, Routes.STORAGE, Routes.BACKUP -> SidebarDestination.More
     Routes.ABOUT -> SidebarDestination.About
     else -> when (selectedTab) {
@@ -151,11 +167,15 @@ fun ClashLightApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
+    val sheetController = remember { IosSheetOverlayController() }
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
-    var showProfileCenter by rememberSaveable { mutableStateOf(false) }
+    var sharedRouteOrigin by rememberSaveable { mutableStateOf(SidebarDestination.Tools) }
+    var activePageSheet by rememberSaveable { mutableStateOf<HomePageSheet?>(null) }
     var returnToProfileCenter by rememberSaveable { mutableStateOf(false) }
     var activityInitialTab by rememberSaveable { mutableIntStateOf(0) }
+    var proxyFocusGroup by rememberSaveable { mutableStateOf<String?>(null) }
+    var rulesSheetPushedProxyGroup by rememberSaveable { mutableStateOf<String?>(null) }
     var filesTargetProfile by remember { mutableStateOf<Profile?>(null) }
     var pendingExternalImport by remember { mutableStateOf<DeepLinkAction.OpenProfileImport?>(null) }
 
@@ -179,51 +199,59 @@ fun ClashLightApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun navigateTopLevelFromSidebar(dest: SidebarDestination) {
-        showProfileCenter = false
-        returnToProfileCenter = false
-        when (dest) {
-            SidebarDestination.Home -> {
-                selectedTab = MainTab.Home
-                navController.popBackStack(Routes.MAIN, inclusive = false)
-            }
-            SidebarDestination.Tools -> {
-                selectedTab = MainTab.Tools
-                navController.popBackStack(Routes.MAIN, inclusive = false)
-            }
-            SidebarDestination.More -> {
-                selectedTab = MainTab.More
-                navController.popBackStack(Routes.MAIN, inclusive = false)
-            }
-            SidebarDestination.Proxies -> {
-                navController.navigate(Routes.PROXIES) {
-                    popUpTo(Routes.MAIN) { inclusive = false }
-                    launchSingleTop = true
+    val navigateTopLevelFromSidebar: (SidebarDestination) -> Unit = remember(navController) {
+        { dest ->
+            activePageSheet = null
+            rulesSheetPushedProxyGroup = null
+            returnToProfileCenter = false
+            when (dest) {
+                SidebarDestination.Home -> {
+                    selectedTab = MainTab.Home
+                    sharedRouteOrigin = SidebarDestination.Home
+                    navController.popBackStack(Routes.MAIN, inclusive = false)
                 }
-            }
-            SidebarDestination.Rules -> {
-                navController.navigate(Routes.RULES) {
-                    popUpTo(Routes.MAIN) { inclusive = false }
-                    launchSingleTop = true
+                SidebarDestination.Tools -> {
+                    selectedTab = MainTab.Tools
+                    sharedRouteOrigin = SidebarDestination.Tools
+                    navController.popBackStack(Routes.MAIN, inclusive = false)
                 }
-            }
-            SidebarDestination.Activity -> {
-                activityInitialTab = 0
-                navController.navigate(Routes.ACTIVITY) {
-                    popUpTo(Routes.MAIN) { inclusive = false }
-                    launchSingleTop = true
+                SidebarDestination.More -> {
+                    selectedTab = MainTab.More
+                    sharedRouteOrigin = SidebarDestination.More
+                    navController.popBackStack(Routes.MAIN, inclusive = false)
                 }
-            }
-            SidebarDestination.Profiles -> {
-                navController.navigate(Routes.PROFILES) {
-                    popUpTo(Routes.MAIN) { inclusive = false }
-                    launchSingleTop = true
+                SidebarDestination.Proxies -> {
+                    proxyFocusGroup = null
+                    navController.navigate(Routes.PROXIES) {
+                        popUpTo(Routes.MAIN) { inclusive = false }
+                        launchSingleTop = true
+                    }
                 }
-            }
-            SidebarDestination.About -> {
-                navController.navigate(Routes.ABOUT) {
-                    popUpTo(Routes.MAIN) { inclusive = false }
-                    launchSingleTop = true
+                SidebarDestination.Rules -> {
+                    navController.navigate(Routes.RULES) {
+                        popUpTo(Routes.MAIN) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }
+                SidebarDestination.Activity -> {
+                    activityInitialTab = 0
+                    navController.navigate(Routes.ACTIVITY) {
+                        popUpTo(Routes.MAIN) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }
+                SidebarDestination.Profiles -> {
+                    sharedRouteOrigin = SidebarDestination.Profiles
+                    navController.navigate(Routes.PROFILES) {
+                        popUpTo(Routes.MAIN) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }
+                SidebarDestination.About -> {
+                    navController.navigate(Routes.ABOUT) {
+                        popUpTo(Routes.MAIN) { inclusive = false }
+                        launchSingleTop = true
+                    }
                 }
             }
         }
@@ -252,7 +280,7 @@ fun ClashLightApp(
         LaunchedEffect(currentRoute, returnToProfileCenter) {
             if (currentRoute == Routes.MAIN && returnToProfileCenter) {
                 returnToProfileCenter = false
-                showProfileCenter = true
+                activePageSheet = HomePageSheet.Profiles
             }
         }
 
@@ -265,34 +293,43 @@ fun ClashLightApp(
                 computeClashAdaptiveLayout(maxWidth, maxHeight)
             }
 
+            // Dismiss compact page sheets automatically if resized into tablet landscape
+            LaunchedEffect(adaptiveLayout.isTabletLandscape) {
+                if (adaptiveLayout.isTabletLandscape && activePageSheet != null) {
+                    val target = when (activePageSheet) {
+                        HomePageSheet.Profiles -> SidebarDestination.Profiles
+                        HomePageSheet.Proxies -> SidebarDestination.Proxies
+                        HomePageSheet.Rules -> SidebarDestination.Rules
+                        null -> null
+                    }
+                    activePageSheet = null
+                    rulesSheetPushedProxyGroup = null
+                    if (target != null) {
+                        navigateTopLevelFromSidebar(target)
+                    }
+                }
+            }
+
             LaunchedEffect(pendingDeepLink, adaptiveLayout.isTabletLandscape) {
                 val action = pendingDeepLink ?: return@LaunchedEffect
                 when (action) {
                     is DeepLinkAction.OpenProfileImport -> {
                         pendingExternalImport = action
                         if (adaptiveLayout.isTabletLandscape) {
-                            showProfileCenter = false
-                            navController.navigate(Routes.PROFILES) {
-                                popUpTo(Routes.MAIN) { inclusive = false }
-                                launchSingleTop = true
-                            }
+                            navigateTopLevelFromSidebar(SidebarDestination.Profiles)
                         } else {
-                            showProfileCenter = true
+                            activePageSheet = HomePageSheet.Profiles
                         }
                     }
                     is DeepLinkAction.OpenProfiles -> {
                         if (adaptiveLayout.isTabletLandscape) {
-                            showProfileCenter = false
-                            navController.navigate(Routes.PROFILES) {
-                                popUpTo(Routes.MAIN) { inclusive = false }
-                                launchSingleTop = true
-                            }
+                            navigateTopLevelFromSidebar(SidebarDestination.Profiles)
                         } else {
-                            showProfileCenter = true
+                            activePageSheet = HomePageSheet.Profiles
                         }
                     }
                     is DeepLinkAction.OpenActivity -> {
-                        showProfileCenter = false
+                        activePageSheet = null
                         activityInitialTab = action.tabIndex
                         navController.navigate(Routes.ACTIVITY) {
                             popUpTo(Routes.MAIN) { inclusive = false }
@@ -304,26 +341,35 @@ fun ClashLightApp(
             }
 
             CompositionLocalProvider(LocalClashAdaptiveLayout provides adaptiveLayout) {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(palette.canvas),
                 ) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        if (adaptiveLayout.isTabletLandscape) {
-                            ClashTabletSidebar(
-                                selected = sidebarSelectionForRoute(currentRoute, selectedTab),
-                                isRunning = state.isRunning,
-                                activeProfileName = state.activeProfile?.name,
-                                onSelect = ::navigateTopLevelFromSidebar,
-                            )
-                        }
+                    // Tablet landscape sidebar: isolated from live ClashUiState & above main pane zIndex so push/sheet animations never flicker or overlap it
+                    if (adaptiveLayout.isTabletLandscape) {
+                        val sidebarSelection = sidebarSelectionForRoute(
+                            route = currentRoute,
+                            selectedTab = selectedTab,
+                            sharedRouteOrigin = sharedRouteOrigin,
+                        )
+                        ClashTabletSidebar(
+                            selected = sidebarSelection,
+                            onSelect = navigateTopLevelFromSidebar,
+                            modifier = Modifier.zIndex(1f),
+                        )
+                    }
 
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize(),
-                        ) {
+                    // Main content pane: strictly clipToBounds() so all push transitions, page sheets, option/modal sheets, and banners stay inside this pane
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .background(palette.canvas)
+                            .clipToBounds()
+                            .zIndex(0f),
+                    ) {
+                        CompositionLocalProvider(LocalIosSheetController provides sheetController) {
                             NavHost(
                                 navController = navController,
                                 startDestination = Routes.MAIN,
@@ -361,7 +407,7 @@ fun ClashLightApp(
                             ) {
                                 composable(Routes.MAIN) {
                                     // Step back from Tools / More tab to Home before exiting the app
-                                    BackHandler(enabled = !showProfileCenter && selectedTab != MainTab.Home) {
+                                    BackHandler(enabled = activePageSheet == null && selectedTab != MainTab.Home) {
                                         selectedTab = MainTab.Home
                                     }
 
@@ -393,49 +439,100 @@ fun ClashLightApp(
                                                         if (adaptiveLayout.isTabletLandscape) {
                                                             navigateTopLevelFromSidebar(SidebarDestination.Profiles)
                                                         } else {
-                                                            showProfileCenter = true
+                                                            activePageSheet = HomePageSheet.Profiles
                                                         }
                                                     },
-                                                    onOpenProxies = { navController.navigate(Routes.PROXIES) },
-                                                    onOpenRules = { navController.navigate(Routes.RULES) },
+                                                    onOpenProxies = {
+                                                        if (adaptiveLayout.isTabletLandscape) {
+                                                            navigateTopLevelFromSidebar(SidebarDestination.Proxies)
+                                                        } else {
+                                                            activePageSheet = HomePageSheet.Proxies
+                                                        }
+                                                    },
+                                                    onOpenRules = {
+                                                        if (adaptiveLayout.isTabletLandscape) {
+                                                            navigateTopLevelFromSidebar(SidebarDestination.Rules)
+                                                        } else {
+                                                            rulesSheetPushedProxyGroup = null
+                                                            activePageSheet = HomePageSheet.Rules
+                                                        }
+                                                    },
                                                     onCheckEgressIp = viewModel::checkEgressIp,
                                                     onRefreshLanIp = viewModel::refreshLanIp,
                                                 )
                                                 MainTab.Tools -> ToolsScreen(
                                                     state = state,
-                                                    onOpenActivity = { tabIdx ->
-                                                        activityInitialTab = tabIdx
+                                                    onOpenActivity = {
+                                                        activityInitialTab = 0
                                                         navController.navigate(Routes.ACTIVITY)
                                                     },
-                                                    onToggleActivityRecording = { enabled ->
-                                                        viewModel.setActivityRecordingEnabled(enabled)
+                                                    onOpenLanShare = {
+                                                        sharedRouteOrigin = SidebarDestination.Tools
+                                                        navController.navigate(Routes.LAN_SHARE)
                                                     },
-                                                    onSelectKernelLogLevel = viewModel::setKernelLogLevel,
-                                                    onOpenLanShare = { navController.navigate(Routes.LAN_SHARE) },
-                                                    onOpenDnsQuery = { navController.navigate(Routes.DNS_QUERY) },
-                                                    onOpenDnsSettings = { navController.navigate(Routes.DNS_SETTINGS) },
-                                                    onOpenRuntime = { navController.navigate(Routes.RUNTIME) },
-                                                    onOpenProviders = { navController.navigate(Routes.PROVIDERS) },
+                                                    onOpenDnsQuery = {
+                                                        sharedRouteOrigin = SidebarDestination.Tools
+                                                        navController.navigate(Routes.DNS_QUERY)
+                                                    },
+                                                    onOpenDnsSettings = {
+                                                        sharedRouteOrigin = SidebarDestination.Tools
+                                                        navController.navigate(Routes.DNS_SETTINGS)
+                                                    },
+                                                    onOpenRuntime = {
+                                                        sharedRouteOrigin = SidebarDestination.Tools
+                                                        navController.navigate(Routes.RUNTIME)
+                                                    },
+                                                    onOpenProviders = {
+                                                        sharedRouteOrigin = SidebarDestination.Tools
+                                                        navController.navigate(Routes.PROVIDERS)
+                                                    },
                                                 )
                                                 MainTab.More -> MoreScreen(
                                                     state = state,
                                                     serviceStore = viewModel.serviceStore,
-                                                    onOpenVpnSettings = { navController.navigate(Routes.VPN_SETTINGS) },
-                                                    onOpenAccessControl = { navController.navigate(Routes.ACCESS_CONTROL) },
-                                                    onOpenDnsSettings = { navController.navigate(Routes.DNS_SETTINGS) },
+                                                    onOpenVpnSettings = {
+                                                        sharedRouteOrigin = SidebarDestination.More
+                                                        navController.navigate(Routes.VPN_SETTINGS)
+                                                    },
+                                                    onOpenAccessControl = {
+                                                        sharedRouteOrigin = SidebarDestination.More
+                                                        navController.navigate(Routes.ACCESS_CONTROL)
+                                                    },
+                                                    onOpenDnsSettings = {
+                                                        sharedRouteOrigin = SidebarDestination.More
+                                                        navController.navigate(Routes.DNS_SETTINGS)
+                                                    },
                                                     onOpenProfiles = {
                                                         if (adaptiveLayout.isTabletLandscape) {
                                                             navigateTopLevelFromSidebar(SidebarDestination.Profiles)
                                                         } else {
-                                                            showProfileCenter = true
+                                                            activePageSheet = HomePageSheet.Profiles
                                                         }
                                                     },
-                                                    onOpenOverrides = { navController.navigate(Routes.OVERRIDE_SETTINGS) },
-                                                    onOpenClientSettings = { navController.navigate(Routes.CLIENT_SETTINGS) },
-                                                    onOpenAppearance = { navController.navigate(Routes.APPEARANCE) },
-                                                    onOpenGeoResources = { navController.navigate(Routes.GEO_RESOURCES) },
-                                                    onOpenStorage = { navController.navigate(Routes.STORAGE) },
-                                                    onOpenBackup = { navController.navigate(Routes.BACKUP) },
+                                                    onOpenOverrides = {
+                                                        sharedRouteOrigin = SidebarDestination.More
+                                                        navController.navigate(Routes.OVERRIDE_SETTINGS)
+                                                    },
+                                                    onOpenClientSettings = {
+                                                        sharedRouteOrigin = SidebarDestination.More
+                                                        navController.navigate(Routes.CLIENT_SETTINGS)
+                                                    },
+                                                    onOpenAppearance = {
+                                                        sharedRouteOrigin = SidebarDestination.More
+                                                        navController.navigate(Routes.APPEARANCE)
+                                                    },
+                                                    onOpenGeoResources = {
+                                                        sharedRouteOrigin = SidebarDestination.More
+                                                        navController.navigate(Routes.GEO_RESOURCES)
+                                                    },
+                                                    onOpenStorage = {
+                                                        sharedRouteOrigin = SidebarDestination.More
+                                                        navController.navigate(Routes.STORAGE)
+                                                    },
+                                                    onOpenBackup = {
+                                                        sharedRouteOrigin = SidebarDestination.More
+                                                        navController.navigate(Routes.BACKUP)
+                                                    },
                                                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
                                                 )
                                             }
@@ -464,6 +561,7 @@ fun ClashLightApp(
                                         onSortChange = viewModel::setProxySort,
                                         onDensityChange = viewModel::setProxyRowDensity,
                                         onExcludeNotSelectableChange = viewModel::setProxyExcludeNotSelectable,
+                                        initialFocusGroup = proxyFocusGroup,
                                     )
                                 }
 
@@ -472,7 +570,10 @@ fun ClashLightApp(
                                         state = state,
                                         onBack = if (adaptiveLayout.isTabletLandscape) null else ({ navController.popBackStack() }),
                                         onRefreshRules = viewModel::refreshRulesForActiveProfile,
-                                        onOpenProxies = { navController.navigate(Routes.PROXIES) },
+                                        onOpenProxies = { target ->
+                                            proxyFocusGroup = target
+                                            navController.navigate(Routes.PROXIES)
+                                        },
                                         onUpdateProvider = viewModel::updateProvider,
                                     )
                                 }
@@ -493,7 +594,10 @@ fun ClashLightApp(
                                             filesTargetProfile = p
                                             navController.navigate(Routes.PROFILE_FILES)
                                         },
-                                        onOpenOverrides = { navController.navigate(Routes.OVERRIDE_SETTINGS) },
+                                        onOpenOverrides = {
+                                            sharedRouteOrigin = SidebarDestination.Profiles
+                                            navController.navigate(Routes.OVERRIDE_SETTINGS)
+                                        },
                                         pendingExternalImport = pendingExternalImport,
                                         onConsumeExternalImport = { pendingExternalImport = null },
                                     )
@@ -515,10 +619,16 @@ fun ClashLightApp(
                                         onRefreshConnections = viewModel::refreshConnections,
                                         onCloseConnection = viewModel::closeConnection,
                                         onCloseAllConnections = viewModel::closeAllConnections,
+                                        onToggleRequestsPaused = viewModel::setRequestsPaused,
                                         onClearRequestHistory = viewModel::clearRequestHistory,
-                                        onToggleActivityRecording = { enabled ->
-                                            viewModel.setActivityRecordingEnabled(enabled)
+                                        onToggleLogRecording = { enabled ->
+                                            viewModel.setLogRecordingEnabled(enabled)
                                         },
+                                        onSelectLogRetention = { retention ->
+                                            viewModel.setLogRetention(retention)
+                                        },
+                                        onSelectLogSeverityFilter = viewModel::setLogSeverityFilter,
+                                        onSelectKernelLogLevel = viewModel::setKernelLogLevel,
                                         onStartLogs = viewModel::startLogSubscription,
                                         onStopLogs = viewModel::stopLogSubscription,
                                         onClearLogs = viewModel::clearLiveLogs,
@@ -607,7 +717,9 @@ fun ClashLightApp(
                                 composable(Routes.ACCESS_CONTROL) {
                                     AccessControlScreen(
                                         serviceStore = viewModel.serviceStore,
+                                        isRunning = state.isRunning,
                                         onBack = { navController.popBackStack() },
+                                        onApplyIfRunning = viewModel::applyAccessControlIfRunning,
                                         onFeedback = { msg -> viewModel.showFeedback(msg) },
                                     )
                                 }
@@ -679,49 +791,158 @@ fun ClashLightApp(
                                     )
                                 }
                             }
+
+                            // Unified near-full-height Apple bottom-up page sheet for Configuration Center, Proxies, and Rules (phone / portrait)
+                            var renderedPageSheet by remember { mutableStateOf<HomePageSheet?>(null) }
+                            LaunchedEffect(activePageSheet) {
+                                if (activePageSheet != null) {
+                                    renderedPageSheet = activePageSheet
+                                }
+                            }
+
+                            IosPageSheetHost(
+                                visible = activePageSheet != null && !adaptiveLayout.isTabletLandscape,
+                                onDismiss = {
+                                    activePageSheet = null
+                                    rulesSheetPushedProxyGroup = null
+                                },
+                            ) { headerDragModifier, requestAnimatedDismiss ->
+                                when (renderedPageSheet) {
+                                    HomePageSheet.Profiles -> ProfilesScreen(
+                                        state = state,
+                                        onClose = requestAnimatedDismiss,
+                                        onSelectProfile = viewModel::selectProfile,
+                                        onImportUrl = viewModel::importUrlProfile,
+                                        onImportFile = viewModel::importLocalFileProfile,
+                                        onUpdateProfile = viewModel::updateSingleProfile,
+                                        onUpdateAll = viewModel::updateAllProfiles,
+                                        onSaveProperties = viewModel::updateProfileProperties,
+                                        onCloneProfile = viewModel::cloneProfile,
+                                        onDeleteProfile = viewModel::deleteProfile,
+                                        onOpenFiles = { p ->
+                                            returnToProfileCenter = true
+                                            activePageSheet = null
+                                            filesTargetProfile = p
+                                            navController.navigate(Routes.PROFILE_FILES)
+                                        },
+                                        onOpenOverrides = {
+                                            returnToProfileCenter = true
+                                            activePageSheet = null
+                                            navController.navigate(Routes.OVERRIDE_SETTINGS)
+                                        },
+                                        pendingExternalImport = pendingExternalImport,
+                                        onConsumeExternalImport = { pendingExternalImport = null },
+                                        showSheetGrabber = true,
+                                        headerDragModifier = headerDragModifier,
+                                    )
+                                    HomePageSheet.Proxies -> ProxiesScreen(
+                                        state = state,
+                                        onBack = requestAnimatedDismiss,
+                                        onSelectProxy = viewModel::selectProxy,
+                                        onTestGroup = viewModel::testGroupDelay,
+                                        onTestSingleNode = viewModel::testSingleProxy,
+                                        onSweepAll = viewModel::sweepAllProxies,
+                                        onRefresh = viewModel::refreshClashState,
+                                        onUpdateProvider = viewModel::updateProvider,
+                                        onSortChange = viewModel::setProxySort,
+                                        onDensityChange = viewModel::setProxyRowDensity,
+                                        onExcludeNotSelectableChange = viewModel::setProxyExcludeNotSelectable,
+                                        isSheetClose = true,
+                                        showSheetGrabber = true,
+                                        headerDragModifier = headerDragModifier,
+                                    )
+                                    HomePageSheet.Rules -> {
+                                        // Inside Rules sheet, tapping "在代理中打开「xxx」" pushes Proxies right-to-left & steps back cleanly
+                                        BackHandler(enabled = rulesSheetPushedProxyGroup != null) {
+                                            rulesSheetPushedProxyGroup = null
+                                        }
+                                        AnimatedContent(
+                                            targetState = rulesSheetPushedProxyGroup,
+                                            modifier = Modifier.fillMaxSize(),
+                                            transitionSpec = {
+                                                if (targetState != null) {
+                                                    ContentTransform(
+                                                        targetContentEnter = slideInHorizontally(
+                                                            initialOffsetX = { it },
+                                                            animationSpec = IosMotion.navigationPushTween(),
+                                                        ),
+                                                        initialContentExit = slideOutHorizontally(
+                                                            targetOffsetX = { -it / 4 },
+                                                            animationSpec = IosMotion.navigationPushTween(),
+                                                        ) + fadeOut(
+                                                            animationSpec = IosMotion.navigationPushTween(),
+                                                            targetAlpha = IosMotion.NavigationParallaxDimAlpha,
+                                                        ),
+                                                        targetContentZIndex = 1f,
+                                                    )
+                                                } else {
+                                                    ContentTransform(
+                                                        targetContentEnter = slideInHorizontally(
+                                                            initialOffsetX = { -it / 4 },
+                                                            animationSpec = IosMotion.navigationPushTween(),
+                                                        ) + fadeIn(
+                                                            animationSpec = IosMotion.navigationPushTween(),
+                                                            initialAlpha = IosMotion.NavigationParallaxDimAlpha,
+                                                        ),
+                                                        initialContentExit = slideOutHorizontally(
+                                                            targetOffsetX = { it },
+                                                            animationSpec = IosMotion.navigationPushTween(),
+                                                        ),
+                                                        targetContentZIndex = 0f,
+                                                    )
+                                                }
+                                            },
+                                            label = "rulesSheetPushProxies",
+                                        ) { pushedGroup ->
+                                            if (pushedGroup != null) {
+                                                ProxiesScreen(
+                                                    state = state,
+                                                    onBack = { rulesSheetPushedProxyGroup = null },
+                                                    onSelectProxy = viewModel::selectProxy,
+                                                    onTestGroup = viewModel::testGroupDelay,
+                                                    onTestSingleNode = viewModel::testSingleProxy,
+                                                    onSweepAll = viewModel::sweepAllProxies,
+                                                    onRefresh = viewModel::refreshClashState,
+                                                    onUpdateProvider = viewModel::updateProvider,
+                                                    onSortChange = viewModel::setProxySort,
+                                                    onDensityChange = viewModel::setProxyRowDensity,
+                                                    onExcludeNotSelectableChange = viewModel::setProxyExcludeNotSelectable,
+                                                    isSheetClose = false,
+                                                    showSheetGrabber = true,
+                                                    headerDragModifier = headerDragModifier,
+                                                    initialFocusGroup = pushedGroup,
+                                                )
+                                            } else {
+                                                RulesScreen(
+                                                    state = state,
+                                                    onBack = requestAnimatedDismiss,
+                                                    onRefreshRules = viewModel::refreshRulesForActiveProfile,
+                                                    onOpenProxies = { target ->
+                                                        rulesSheetPushedProxyGroup = target ?: ""
+                                                    },
+                                                    onUpdateProvider = viewModel::updateProvider,
+                                                    isSheetClose = true,
+                                                    showSheetGrabber = true,
+                                                    headerDragModifier = headerDragModifier,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    null -> Unit
+                                }
+                            }
+
+                            // Unified content-pane-scoped sheet overlay host (modal/option/confirm sheets)
+                            IosSheetOverlayHost(controller = sheetController)
+
+                            // Top feedback capsule banner scoped to main content pane
+                            ClashFeedbackBanner(
+                                message = state.feedbackMessage,
+                                isError = state.feedbackIsError,
+                                modifier = Modifier.align(Alignment.TopCenter),
+                            )
                         }
                     }
-
-                    // Near full-height iOS bottom-up page sheet for Configuration Center (phone / portrait)
-                    ProfileCenterBottomSheetHost(
-                        visible = showProfileCenter && !adaptiveLayout.isTabletLandscape,
-                        onDismiss = { showProfileCenter = false },
-                    ) { headerDragModifier, requestAnimatedDismiss ->
-                        ProfilesScreen(
-                            state = state,
-                            onClose = requestAnimatedDismiss,
-                            onSelectProfile = viewModel::selectProfile,
-                            onImportUrl = viewModel::importUrlProfile,
-                            onImportFile = viewModel::importLocalFileProfile,
-                            onUpdateProfile = viewModel::updateSingleProfile,
-                            onUpdateAll = viewModel::updateAllProfiles,
-                            onSaveProperties = viewModel::updateProfileProperties,
-                            onCloneProfile = viewModel::cloneProfile,
-                            onDeleteProfile = viewModel::deleteProfile,
-                            onOpenFiles = { p ->
-                                returnToProfileCenter = true
-                                showProfileCenter = false
-                                filesTargetProfile = p
-                                navController.navigate(Routes.PROFILE_FILES)
-                            },
-                            onOpenOverrides = {
-                                returnToProfileCenter = true
-                                showProfileCenter = false
-                                navController.navigate(Routes.OVERRIDE_SETTINGS)
-                            },
-                            pendingExternalImport = pendingExternalImport,
-                            onConsumeExternalImport = { pendingExternalImport = null },
-                            showSheetGrabber = true,
-                            headerDragModifier = headerDragModifier,
-                        )
-                    }
-
-                    // Top feedback capsule banner
-                    ClashFeedbackBanner(
-                        message = state.feedbackMessage,
-                        isError = state.feedbackIsError,
-                        modifier = Modifier.align(Alignment.TopCenter),
-                    )
                 }
             }
         }
@@ -729,14 +950,15 @@ fun ClashLightApp(
 }
 
 /**
- * iOS-style near full-height bottom-up page sheet host for Configuration Center:
+ * Unified iOS near-full-height bottom-up page sheet host (used by Configuration Center, Proxies, and Rules):
  * - Slides smoothly upward with [IosMotion.ProfileCenterSheetSpring] (response ≈ 0.48s, damping = 0.88)
+ * - Dismisses smoothly with [IosMotion.ProfileCenterDismissTween] (360ms iOS deceleration curve)
  * - Synced dimmed scrim rendered in draw phase (zero per-frame recomposition)
  * - Interactive drag-to-dismiss on top grabber + header bar with distance/velocity threshold & rebound
- * - Registered after NavHost so system Back smoothly dismisses sheet before NavHost pops
+ * - Scoped inside main content pane so tablet landscape sidebar is never covered or flickered
  */
 @Composable
-private fun ProfileCenterBottomSheetHost(
+private fun IosPageSheetHost(
     visible: Boolean,
     onDismiss: () -> Unit,
     content: @Composable (headerDragModifier: Modifier, requestAnimatedDismiss: () -> Unit) -> Unit,
@@ -793,7 +1015,6 @@ private fun ProfileCenterBottomSheetHost(
 
     if (!isMounted && !visible) return
 
-    // Registered after NavHost so system Back / edge swipe smoothly dismisses Configuration Center first
     BackHandler(enabled = visible) {
         requestAnimatedDismiss()
     }

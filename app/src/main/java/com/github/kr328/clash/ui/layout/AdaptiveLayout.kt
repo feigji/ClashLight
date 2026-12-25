@@ -2,6 +2,7 @@ package com.github.kr328.clash.ui.layout
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,10 +26,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.AllInbox
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Rule
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
@@ -45,7 +45,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -190,7 +195,7 @@ fun ClashAdaptiveContainer(
 }
 
 /**
- * Exact iPad sidebar destinations matching 1000005939_1_22ae.png & ClashPresentationPolicy.swift:
+ * Exact iPad sidebar destinations matching iOS layout & ClashPresentationPolicy.swift:
  * Primary: 首页
  * 连接: 代理 / 规则 / 活动
  * 配置: 配置
@@ -201,87 +206,83 @@ enum class SidebarDestination(
     val icon: ImageVector,
 ) {
     Home("首页", Icons.Rounded.Home),
-    Proxies("代理", Icons.Rounded.Dns),
+    Proxies("代理", Icons.Outlined.Dns),
     Rules("规则", Icons.Rounded.Rule),
     Activity("活动", Icons.Rounded.MonitorHeart),
-    Profiles("配置", Icons.Rounded.Inventory2),
+    Profiles("配置", Icons.Rounded.AllInbox),
     Tools("工具", Icons.Rounded.Work),
     More("更多", Icons.Rounded.MoreHoriz),
-    About("关于", Icons.Rounded.Info),
+    About("关于", Icons.Outlined.Info),
 }
 
 /**
- * Exact iPad sidebar shell matching 1000005939_1_22ae.png & ClashRegularClientShell.swift:
- * - 256dp width, 32dp top inset, NO brand header block
- * - Starts directly with 首页 capsule pill (0.08 alpha fill, cat-in-circle icon)
- * - Soft iOS sidebar surface (#EBF0F6 light / #141417 dark)
+ * Exact iPad sidebar shell matching iOS NavigationSplitView & ClashRegularClientShell.swift:
+ * - 256dp width, 32dp top inset, NO vertical divider between sidebar and main content
+ * - Exact iOS sidebar tone (#E1E6F0 light / #16161A dark) contrasting naturally with canvas (#F2F2F7 / #0B0B0D)
+ * - Isolated state: takes only `selected` & stable `onSelect` so detail traffic/state ticks never recompose sidebar
  */
 @Composable
 fun ClashTabletSidebar(
     selected: SidebarDestination,
-    isRunning: Boolean,
-    activeProfileName: String?,
     onSelect: (SidebarDestination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
 
-    Row(
+    Column(
         modifier = modifier
             .width(layout.sidebarWidth)
             .fillMaxHeight()
-            .background(palette.sidebar),
+            .background(palette.sidebar)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(top = ClashMetrics.SidebarTopInset, bottom = 12.dp),
     ) {
+        // Scrollable top groups (Primary -> 连接 -> 配置)
         Column(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(top = ClashMetrics.SidebarTopInset, bottom = 12.dp),
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            // Scrollable top groups (Primary -> 连接 -> 配置)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                SidebarNavRow(
-                    destination = SidebarDestination.Home,
-                    selected = selected == SidebarDestination.Home,
-                    onClick = { onSelect(SidebarDestination.Home) },
-                )
+            SidebarNavRow(
+                destination = SidebarDestination.Home,
+                selected = selected == SidebarDestination.Home,
+                onClick = { onSelect(SidebarDestination.Home) },
+            )
 
-                SidebarSectionHeader("连接")
-                SidebarNavRow(
-                    destination = SidebarDestination.Proxies,
-                    selected = selected == SidebarDestination.Proxies,
-                    onClick = { onSelect(SidebarDestination.Proxies) },
-                )
-                SidebarNavRow(
-                    destination = SidebarDestination.Rules,
-                    selected = selected == SidebarDestination.Rules,
-                    onClick = { onSelect(SidebarDestination.Rules) },
-                )
-                SidebarNavRow(
-                    destination = SidebarDestination.Activity,
-                    selected = selected == SidebarDestination.Activity,
-                    onClick = { onSelect(SidebarDestination.Activity) },
-                )
+            SidebarSectionHeader("连接")
+            SidebarNavRow(
+                destination = SidebarDestination.Proxies,
+                selected = selected == SidebarDestination.Proxies,
+                onClick = { onSelect(SidebarDestination.Proxies) },
+            )
+            SidebarNavRow(
+                destination = SidebarDestination.Rules,
+                selected = selected == SidebarDestination.Rules,
+                onClick = { onSelect(SidebarDestination.Rules) },
+            )
+            SidebarNavRow(
+                destination = SidebarDestination.Activity,
+                selected = selected == SidebarDestination.Activity,
+                onClick = { onSelect(SidebarDestination.Activity) },
+            )
 
-                SidebarSectionHeader("配置")
-                SidebarNavRow(
-                    destination = SidebarDestination.Profiles,
-                    selected = selected == SidebarDestination.Profiles,
-                    onClick = { onSelect(SidebarDestination.Profiles) },
-                )
-            }
+            SidebarSectionHeader("配置")
+            SidebarNavRow(
+                destination = SidebarDestination.Profiles,
+                selected = selected == SidebarDestination.Profiles,
+                onClick = { onSelect(SidebarDestination.Profiles) },
+            )
+        }
 
-            // Pinned bottom hub + footer (ClashRegularClientShell.swift:1174-1219)
+        // Pinned bottom hub + full-width hairline + About footer (ClashRegularClientShell.swift:1299-1337)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -299,11 +300,19 @@ fun ClashTabletSidebar(
                     selected = selected == SidebarDestination.More,
                     onClick = { onSelect(SidebarDestination.More) },
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
-                    thickness = 0.5.dp,
-                    color = palette.divider,
-                )
+            }
+            HorizontalDivider(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                thickness = 0.5.dp,
+                color = palette.divider.copy(alpha = 0.65f),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+            ) {
                 SidebarNavRow(
                     destination = SidebarDestination.About,
                     selected = selected == SidebarDestination.About,
@@ -311,11 +320,6 @@ fun ClashTabletSidebar(
                 )
             }
         }
-
-        VerticalDivider(
-            thickness = 0.5.dp,
-            color = palette.divider.copy(alpha = 0.6f),
-        )
     }
 }
 
@@ -332,9 +336,13 @@ private fun SidebarSectionHeader(title: String) {
 }
 
 /**
- * Matches iOS ClashRootSidebarRow.swift:8-131:
+ * Matches iOS ClashRootSidebarRow.swift:8-131 & iPad reference:
  * - minHeight 44pt, horizontalPadding 8pt, icon 22pt, spacing 12pt
- * - Selection background: Capsule filled with primary.opacity(0.08)
+ * - Selection background: Capsule filled with primary.opacity(0.08) (#CFD3DD over #E1E6F0)
+ * - Icons strictly match iOS SF Symbols & custom symbols:
+ *   Home = cat.circle.fill, Proxies = server.rack, Rules = clash.route.start,
+ *   Activity = waveform.path.ecg, Profiles = tray.full.fill,
+ *   Tools = briefcase.circle.fill, More = ellipsis.circle.fill, About = info.circle
  */
 @Composable
 private fun SidebarNavRow(
@@ -371,19 +379,15 @@ private fun SidebarNavRow(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (destination == SidebarDestination.Home) {
-            ClashCatCircleIcon(tint = iconColor, size = 22.dp)
-        } else {
-            Icon(
-                imageVector = destination.icon,
-                contentDescription = destination.title,
-                tint = iconColor,
-                modifier = Modifier.size(22.dp),
-            )
-        }
+        SidebarDestinationGlyph(
+            destination = destination,
+            tint = iconColor,
+            isDark = palette.isDark,
+            selected = selected,
+        )
         Spacer(modifier = Modifier.width(ClashMetrics.SpacingRow))
         Text(
             text = destination.title,
@@ -393,5 +397,127 @@ private fun SidebarNavRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun SidebarDestinationGlyph(
+    destination: SidebarDestination,
+    tint: Color,
+    isDark: Boolean,
+    selected: Boolean,
+) {
+    val badgeInnerTint = if (isDark && !selected) Color(0xFF16161A) else Color.White
+    when (destination) {
+        SidebarDestination.Home -> ClashCatCircleIcon(tint = tint, size = 22.dp)
+        SidebarDestination.Rules -> SidebarRouteStartIcon(tint = tint, size = 22.dp)
+        SidebarDestination.Activity -> SidebarEcgWaveformIcon(tint = tint, size = 22.dp)
+        SidebarDestination.Tools -> Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(tint),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Work,
+                contentDescription = destination.title,
+                tint = badgeInnerTint,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+        SidebarDestination.More -> Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(tint),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreHoriz,
+                contentDescription = destination.title,
+                tint = badgeInnerTint,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        else -> Icon(
+            imageVector = destination.icon,
+            contentDescription = destination.title,
+            tint = tint,
+            modifier = Modifier.size(21.dp),
+        )
+    }
+}
+
+/** Matches iOS `clash.route.start` symbol (open circle with horizontal arrow exiting right). */
+@Composable
+private fun SidebarRouteStartIcon(
+    tint: Color,
+    size: Dp = 22.dp,
+) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val cx = w * 0.42f
+        val cy = h * 0.50f
+        val r = w * 0.30f
+
+        // Open circle arc on left (285 deg sweep, open on the right)
+        drawArc(
+            color = tint,
+            startAngle = 38f,
+            sweepAngle = 284f,
+            useCenter = false,
+            topLeft = Offset(cx - r, cy - r),
+            size = androidx.compose.ui.geometry.Size(r * 2f, r * 2f),
+            style = stroke,
+        )
+        // Center dot
+        drawCircle(
+            color = tint,
+            radius = 1.6.dp.toPx(),
+            center = Offset(cx, cy),
+        )
+        // Arrow shaft exiting right
+        val arrowEndX = w * 0.88f
+        drawLine(
+            color = tint,
+            start = Offset(cx + 1.5.dp.toPx(), cy),
+            end = Offset(arrowEndX, cy),
+            strokeWidth = 1.7.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+        // Arrow head
+        val head = w * 0.16f
+        val headPath = Path().apply {
+            moveTo(arrowEndX - head, cy - head)
+            lineTo(arrowEndX, cy)
+            lineTo(arrowEndX - head, cy + head)
+        }
+        drawPath(path = headPath, color = tint, style = stroke)
+    }
+}
+
+/** Matches iOS `waveform.path.ecg` SF Symbol (clean unboxed ECG heartbeat trace). */
+@Composable
+private fun SidebarEcgWaveformIcon(
+    tint: Color,
+    size: Dp = 22.dp,
+) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val path = Path().apply {
+            moveTo(w * 0.08f, h * 0.54f)
+            lineTo(w * 0.28f, h * 0.54f)
+            lineTo(w * 0.40f, h * 0.20f)
+            lineTo(w * 0.56f, h * 0.82f)
+            lineTo(w * 0.68f, h * 0.42f)
+            lineTo(w * 0.76f, h * 0.54f)
+            lineTo(w * 0.92f, h * 0.54f)
+        }
+        drawPath(path = path, color = tint, style = stroke)
     }
 }

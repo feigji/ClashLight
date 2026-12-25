@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -70,15 +71,15 @@ import androidx.compose.ui.unit.sp
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.ClashGroupedSection
-import com.github.kr328.clash.ui.components.IosActionItem
-import com.github.kr328.clash.ui.components.IosActionSheet
-import com.github.kr328.clash.ui.components.IosAlertDialog
 import com.github.kr328.clash.ui.components.IosBorderlessTextField
 import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosCircleIconButton
+import com.github.kr328.clash.ui.components.IosConfirmSheet
 import com.github.kr328.clash.ui.components.IosIconTapButton
 import com.github.kr328.clash.ui.components.IosInlineFieldRow
 import com.github.kr328.clash.ui.components.IosModalSheet
+import com.github.kr328.clash.ui.components.IosOptionItem
+import com.github.kr328.clash.ui.components.IosOptionSheet
 import com.github.kr328.clash.ui.components.LatencySpinningArc
 import com.github.kr328.clash.ui.components.iosPressScaleClickable
 import com.github.kr328.clash.ui.components.iosRowClickable
@@ -602,18 +603,22 @@ fun ProfilesScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(if (onClose != null) 32.dp else layout.bottomBarClearance))
+                    Spacer(
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .height(if (onClose != null) 32.dp else layout.bottomBarClearance),
+                    )
                 }
             }
         }
     }
 
-    // iOS Add Profile Action Sheet (replaces Material DropdownMenu)
+    // Unified full-width Apple option sheet for adding a profile
     if (showAddMenu) {
-        IosActionSheet(
+        IosOptionSheet(
             title = "添加配置",
             items = listOf(
-                IosActionItem(
+                IosOptionItem(
                     title = "粘贴订阅链接",
                     icon = Icons.Rounded.ContentPaste,
                     onClick = {
@@ -625,12 +630,12 @@ fun ProfilesScreen(
                         showUrlModal = true
                     },
                 ),
-                IosActionItem(
+                IosOptionItem(
                     title = "扫描二维码",
                     icon = Icons.Rounded.QrCodeScanner,
                     onClick = { qrScanner.launch(null) },
                 ),
-                IosActionItem(
+                IosOptionItem(
                     title = "导入本地 YAML",
                     icon = Icons.Rounded.UploadFile,
                     onClick = { filePicker.launch(arrayOf("*/*")) },
@@ -769,9 +774,9 @@ fun ProfilesScreen(
         )
     }
 
-    // iOS Delete confirmation alert
+    // Unified Apple confirmation sheet for deleting a profile
     deleteConfirmTarget?.let { target ->
-        IosAlertDialog(
+        IosConfirmSheet(
             title = "删除配置",
             message = "确定删除「${target.name}」吗？此操作无法撤销。",
             confirmText = "删除",
@@ -978,7 +983,7 @@ private fun DetailActionRow(
 /**
  * iOS-style grouped Form Sheet for editing or creating a profile:
  * - Top bar: 取消 | Title | 完成
- * - Inset-grouped card with borderless inputs (zero Material OutlinedTextField / AlertDialog)
+ * - Inset-grouped card with borderless inputs (zero Material text field / alert overlays)
  */
 @Composable
 private fun ProfileEditorSheet(

@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Work
@@ -604,18 +605,37 @@ fun ClashTopBar(
     onBack: (() -> Unit)? = null,
     centeredTitle: Boolean = onBack != null,
     maxContentWidth: Dp = LocalClashAdaptiveLayout.current.detailMaxWidth,
+    isSheetClose: Boolean = false,
+    showSheetGrabber: Boolean = false,
+    headerDragModifier: Modifier = Modifier,
     titleTrailing: (@Composable RowScope.() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
     val useCenteredOverlay = centeredTitle && titleTrailing == null
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(palette.canvas)
-            .statusBarsPadding(),
+            .then(if (showSheetGrabber) Modifier else Modifier.statusBarsPadding())
+            .then(headerDragModifier),
     ) {
+        if (showSheetGrabber) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 5.dp)
+                        .clip(CircleShape)
+                        .background(palette.textTertiary.copy(alpha = 0.42f)),
+                )
+            }
+        }
         ClashAdaptiveContainer(maxWidth = maxContentWidth) {
             Box(
                 modifier = Modifier
@@ -629,14 +649,23 @@ fun ClashTopBar(
                 ) {
                     if (onBack != null) {
                         IosCircleIconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
-                                contentDescription = "返回",
-                                tint = palette.textPrimary,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .offset(x = 2.dp),
-                            )
+                            if (isSheetClose) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "关闭",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
+                                    contentDescription = "返回",
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .offset(x = 2.dp),
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                     }
