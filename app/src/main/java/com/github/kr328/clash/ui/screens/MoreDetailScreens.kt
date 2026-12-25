@@ -1,7 +1,10 @@
 package com.github.kr328.clash.ui.screens
 
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Public
@@ -45,6 +49,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.kr328.clash.BuildConfig
@@ -643,15 +648,173 @@ fun StorageScreen(
     }
 }
 
+private const val CLASH_LIGHT_REPO_URL = "https://github.com/feigji/ClashLight"
+
+private data class AboutExternalLink(
+    val title: String,
+    val subtitle: String,
+    val url: String,
+)
+
+private val ABOUT_ACKNOWLEDGMENTS = listOf(
+    AboutExternalLink(
+        title = "ProjectClash / Clash-Client",
+        subtitle = "品牌猫咪图标资产与界面交互设计参考（GPL-3.0）",
+        url = "https://github.com/ProjectClash/Clash-Client",
+    ),
+    AboutExternalLink(
+        title = "ClashMeta for Android",
+        subtitle = "Android VPN 服务、核心桥接与配置数据库基础（GPL-3.0）",
+        url = "https://github.com/MetaCubeX/ClashMetaForAndroid",
+    ),
+    AboutExternalLink(
+        title = "MetaCubeX / mihomo",
+        subtitle = "高性能规则代理核心引擎（GPL-3.0）",
+        url = "https://github.com/MetaCubeX/mihomo",
+    ),
+    AboutExternalLink(
+        title = "MetaCubeX / meta-rules-dat",
+        subtitle = "内置 GeoIP、GeoSite、ASN 与规则集数据",
+        url = "https://github.com/MetaCubeX/meta-rules-dat",
+    ),
+)
+
+private data class OpenSourceLicenseEntry(
+    val name: String,
+    val description: String,
+    val license: String,
+    val url: String? = null,
+)
+
+private data class OpenSourceLicenseSection(
+    val title: String,
+    val footer: String? = null,
+    val entries: List<OpenSourceLicenseEntry>,
+)
+
+private val OPEN_SOURCE_LICENSE_SECTIONS = listOf(
+    OpenSourceLicenseSection(
+        title = "内置组件",
+        entries = listOf(
+            OpenSourceLicenseEntry(
+                name = "Clash Light",
+                description = "本应用客户端源码与界面实现",
+                license = "GPL-3.0",
+                url = CLASH_LIGHT_REPO_URL,
+            ),
+            OpenSourceLicenseEntry(
+                name = "MetaCubeX / mihomo",
+                description = "内置代理核心引擎（libclash.so，含 gVisor TUN 栈与规则路由）",
+                license = "GPL-3.0",
+                url = "https://github.com/MetaCubeX/mihomo",
+            ),
+            OpenSourceLicenseEntry(
+                name = "ClashMeta for Android",
+                description = "Android VPN 服务框架、Go/JNI 桥接、核心进程与本地数据库基础",
+                license = "GPL-3.0",
+                url = "https://github.com/MetaCubeX/ClashMetaForAndroid",
+            ),
+            OpenSourceLicenseEntry(
+                name = "ProjectClash / Clash-Client",
+                description = "品牌猫咪图标资产（ic_launcher_cat / ic_status_cat）与界面设计参考",
+                license = "GPL-3.0",
+                url = "https://github.com/ProjectClash/Clash-Client",
+            ),
+            OpenSourceLicenseEntry(
+                name = "MetaCubeX / meta-rules-dat",
+                description = "内置 GeoIP、GeoSite、GeoLite2-ASN 与规则集数据文件",
+                license = "见上游仓库",
+                url = "https://github.com/MetaCubeX/meta-rules-dat",
+            ),
+        ),
+    ),
+    OpenSourceLicenseSection(
+        title = "框架",
+        entries = listOf(
+            OpenSourceLicenseEntry(
+                name = "Kotlin & kotlinx",
+                description = "Kotlin 2.1 标准库、kotlinx.coroutines 与 kotlinx.serialization",
+                license = "Apache-2.0",
+                url = "https://github.com/JetBrains/kotlin",
+            ),
+            OpenSourceLicenseEntry(
+                name = "Jetpack Compose",
+                description = "Compose UI、Foundation、Animation、Material 3 与 Navigation Compose",
+                license = "Apache-2.0",
+                url = "https://developer.android.com/compose",
+            ),
+            OpenSourceLicenseEntry(
+                name = "AndroidX（Core / Activity / Lifecycle / Room）",
+                description = "Core KTX、Activity Compose、Lifecycle 与 Room 本地配置数据库",
+                license = "Apache-2.0",
+                url = "https://developer.android.com/jetpack/androidx",
+            ),
+            OpenSourceLicenseEntry(
+                name = "kaidl",
+                description = "跨进程 Binder / AIDL 接口代码生成与运行时",
+                license = "MIT",
+                url = "https://github.com/Kr328/kaidl",
+            ),
+            OpenSourceLicenseEntry(
+                name = "RikkaX MultiProcess Preference",
+                description = "多进程共享偏好设置存储（界面与 VPN 服务配置同步）",
+                license = "MIT",
+                url = "https://github.com/RikkaApps/RikkaX",
+            ),
+            OpenSourceLicenseEntry(
+                name = "Quickie（quickie-bundled）",
+                description = "配置中心二维码扫描导入组件",
+                license = "MIT",
+                url = "https://github.com/G00fY2/quickie",
+            ),
+            OpenSourceLicenseEntry(
+                name = "Go Runtime & 标准库",
+                description = "用于编译与运行 mihomo 核心本地库（libclash.so）",
+                license = "BSD-3-Clause",
+                url = "https://go.dev/",
+            ),
+        ),
+    ),
+    OpenSourceLicenseSection(
+        title = "系统框架",
+        entries = listOf(
+            OpenSourceLicenseEntry(
+                name = "Android Open Source Project (AOSP) / Android SDK",
+                description = "VpnService 虚拟网卡隧道、TileService 快捷开关磁贴、FileProvider 与系统通知接口",
+                license = "Apache-2.0",
+                url = "https://source.android.com/",
+            ),
+        ),
+    ),
+)
+
+private fun openExternalBrowser(
+    context: Context,
+    url: String,
+    onError: (String) -> Unit,
+) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }.onFailure {
+        onError("无法打开链接：$url")
+    }
+}
+
 /**
  * Matches iOS ClashAboutView.swift:
  * - 64x64 ProjectClash cat icon + "Clash Light" + version + core version
- * - Explicit GPL-3.0 ProjectClash / Clash-Client icon & UI attribution
+ * - Clickable repository link & verified upstream acknowledgments with external-link icons
+ * - Navigation entry pushing right-to-left into OpenSourceLicensesScreen
  */
 @Composable
 fun AboutScreen(
     state: ClashUiState,
     onBack: (() -> Unit)?,
+    onOpenLicenses: () -> Unit,
+    onFeedback: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
@@ -734,26 +897,44 @@ fun AboutScreen(
                         )
                     }
 
+                    ClashGroupedSection(title = "开源仓库") {
+                        ExternalLinkRow(
+                            title = "Clash Light 仓库",
+                            subtitle = CLASH_LIGHT_REPO_URL,
+                            onClick = {
+                                openExternalBrowser(context, CLASH_LIGHT_REPO_URL) { msg ->
+                                    onFeedback(msg, true)
+                                }
+                            },
+                        )
+                    }
+
+                    ClashGroupedSection(title = "致谢") {
+                        ABOUT_ACKNOWLEDGMENTS.forEachIndexed { idx, item ->
+                            ExternalLinkRow(
+                                title = item.title,
+                                subtitle = item.subtitle,
+                                onClick = {
+                                    openExternalBrowser(context, item.url) { msg ->
+                                        onFeedback(msg, true)
+                                    }
+                                },
+                            )
+                            if (idx < ABOUT_ACKNOWLEDGMENTS.lastIndex) {
+                                ClashRowDivider(startIndent = 16.dp)
+                            }
+                        }
+                    }
+
                     ClashGroupedSection(
-                        title = "致谢与许可",
+                        title = "法律与许可",
                         footer = "本软件依据 GNU General Public License v3.0 (GPL-3.0) 开源发布。",
                     ) {
                         ClashGroupedRow(
-                            title = "ProjectClash / Clash-Client",
-                            subtitle = "品牌猫咪图标资产与界面交互设计参考（GPL-3.0）",
-                            showChevron = false,
-                        )
-                        ClashRowDivider(startIndent = 16.dp)
-                        ClashGroupedRow(
-                            title = "ClashMetaForAndroid",
-                            subtitle = "Android VPN 服务、核心桥接与配置数据库基础（GPL-3.0）",
-                            showChevron = false,
-                        )
-                        ClashRowDivider(startIndent = 16.dp)
-                        ClashGroupedRow(
-                            title = "MetaCubeX / mihomo",
-                            subtitle = "高性能规则代理核心引擎（GPL-3.0）",
-                            showChevron = false,
+                            title = "开源许可",
+                            subtitle = "查看内置组件、框架、系统框架与商标声明",
+                            showChevron = true,
+                            onClick = onOpenLicenses,
                         )
                     }
 
@@ -761,6 +942,206 @@ fun AboutScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ExternalLinkRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    ClashGroupedRow(
+        title = title,
+        subtitle = subtitle,
+        showChevron = false,
+        trailingContent = {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                contentDescription = "在浏览器中打开",
+                tint = palette.textTertiary,
+                modifier = Modifier.size(17.dp),
+            )
+        },
+        onClick = onClick,
+    )
+}
+
+/**
+ * iOS-styled Open Source Licenses screen matching Apple's grouped structure:
+ * 内置组件 / 框架 / 系统框架 / 商标.
+ */
+@Composable
+fun OpenSourceLicensesScreen(
+    onBack: () -> Unit,
+    onFeedback: (String, Boolean) -> Unit = { _, _ -> },
+) {
+    val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
+    val context = LocalContext.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.canvas),
+    ) {
+        ClashTopBar(
+            title = "开源许可",
+            onBack = onBack,
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
+        )
+
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                ) {
+                    OPEN_SOURCE_LICENSE_SECTIONS.forEach { section ->
+                        ClashGroupedSection(
+                            title = section.title,
+                            footer = section.footer,
+                        ) {
+                            section.entries.forEachIndexed { idx, entry ->
+                                LicenseEntryRow(
+                                    entry = entry,
+                                    onClick = entry.url?.let { targetUrl ->
+                                        {
+                                            openExternalBrowser(context, targetUrl) { msg ->
+                                                onFeedback(msg, true)
+                                            }
+                                        }
+                                    },
+                                )
+                                if (idx < section.entries.lastIndex) {
+                                    ClashRowDivider(startIndent = 16.dp)
+                                }
+                            }
+                        }
+                    }
+
+                    ClashGroupedSection(
+                        title = "商标",
+                        footer = "完整的许可证正文与第三方版权声明亦随源代码仓库 LICENSE 与 NOTICE 文件一并分发。",
+                    ) {
+                        TrademarkNoticeRow(
+                            title = "Android、Jetpack Compose 与 Google",
+                            body = "Android、Jetpack Compose 与 Google 为 Google LLC 的商标或注册商标，本应用与 Google 无从属或赞助关系。",
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        TrademarkNoticeRow(
+                            title = "Kotlin",
+                            body = "Kotlin 为 Kotlin Foundation 的商标。",
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        TrademarkNoticeRow(
+                            title = "图标与项目归属声明",
+                            body = "Clash Light 依据 GNU General Public License v3.0 (GPL-3.0) 分发；品牌猫咪图标资产源自 ProjectClash / Clash-Client（GPL-3.0）。所有第三方项目名称与徽标归其各自版权所有者所有。",
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LicenseEntryRow(
+    entry: OpenSourceLicenseEntry,
+    onClick: (() -> Unit)?,
+) {
+    val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
+    val rowModifier = if (onClick != null) {
+        Modifier
+            .fillMaxWidth()
+            .iosRowClickable(onClick = onClick)
+    } else {
+        Modifier.fillMaxWidth()
+    }
+
+    Row(
+        modifier = rowModifier.padding(
+            horizontal = layout.rowHorizontalPadding,
+            vertical = if (layout.isTabletLandscape) 13.dp else 11.dp,
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.name,
+                color = palette.textPrimary,
+                fontSize = 16.5.sp,
+                fontWeight = FontWeight.Normal,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = entry.description,
+                color = palette.textSecondary,
+                fontSize = 13.sp,
+                lineHeight = 17.5.sp,
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = entry.license,
+                color = palette.textSecondary,
+                fontSize = 13.5.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+            )
+            if (onClick != null) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = "在浏览器中打开",
+                    tint = palette.textTertiary,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrademarkNoticeRow(
+    title: String,
+    body: String,
+) {
+    val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = layout.rowHorizontalPadding,
+                vertical = if (layout.isTabletLandscape) 13.dp else 11.dp,
+            ),
+    ) {
+        Text(
+            text = title,
+            color = palette.textPrimary,
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = body,
+            color = palette.textSecondary,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+        )
     }
 }
 

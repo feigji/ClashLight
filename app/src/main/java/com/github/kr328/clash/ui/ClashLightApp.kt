@@ -91,6 +91,7 @@ import com.github.kr328.clash.ui.screens.GeoResourcesScreen
 import com.github.kr328.clash.ui.screens.HomeScreen
 import com.github.kr328.clash.ui.screens.LanShareScreen
 import com.github.kr328.clash.ui.screens.MoreScreen
+import com.github.kr328.clash.ui.screens.OpenSourceLicensesScreen
 import com.github.kr328.clash.ui.screens.OverrideSettingsScreen
 import com.github.kr328.clash.ui.screens.ProfileFilesScreen
 import com.github.kr328.clash.ui.screens.ProfilesScreen
@@ -128,6 +129,7 @@ private object Routes {
     const val STORAGE = "storage"
     const val BACKUP = "backup"
     const val ABOUT = "about"
+    const val LICENSES = "licenses"
 }
 
 private val TOP_LEVEL_ROUTES = setOf(
@@ -159,7 +161,7 @@ private fun sidebarSelectionForRoute(
     Routes.OVERRIDE_SETTINGS -> if (sharedRouteOrigin == SidebarDestination.Profiles) SidebarDestination.Profiles else SidebarDestination.More
     Routes.VPN_SETTINGS, Routes.ACCESS_CONTROL,
     Routes.CLIENT_SETTINGS, Routes.APPEARANCE, Routes.GEO_RESOURCES, Routes.STORAGE, Routes.BACKUP -> SidebarDestination.More
-    Routes.ABOUT -> SidebarDestination.About
+    Routes.ABOUT, Routes.LICENSES -> SidebarDestination.About
     else -> when (selectedTab) {
         MainTab.Home -> SidebarDestination.Home
         MainTab.Tools -> SidebarDestination.Tools
@@ -851,6 +853,15 @@ fun ClashLightApp(
                                     AboutScreen(
                                         state = state,
                                         onBack = if (adaptiveLayout.isTabletLandscape) null else ({ navController.popBackStack() }),
+                                        onOpenLicenses = { navController.navigate(Routes.LICENSES) },
+                                        onFeedback = { msg, isErr -> viewModel.showFeedback(msg, isErr) },
+                                    )
+                                }
+
+                                composable(Routes.LICENSES) {
+                                    OpenSourceLicensesScreen(
+                                        onBack = { navController.popBackStack() },
+                                        onFeedback = { msg, isErr -> viewModel.showFeedback(msg, isErr) },
                                     )
                                 }
                             }

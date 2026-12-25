@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Info
@@ -45,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.kr328.clash.ui.components.ClashCatCircleIcon
+import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
 
@@ -230,6 +231,8 @@ fun ClashTabletSidebar(
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
 
+    val sidebarScrollState = rememberScrollState()
+
     Column(
         modifier = modifier
             .width(layout.sidebarWidth)
@@ -237,46 +240,62 @@ fun ClashTabletSidebar(
             .background(palette.sidebar)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(top = ClashMetrics.SidebarTopInset, bottom = 12.dp),
+            .padding(bottom = 12.dp),
     ) {
-        // Scrollable top groups (Primary -> 连接 -> 配置)
-        Column(
+        // Independent scrollable upper nav area (Primary -> 连接 -> 配置) with iOS rubber-band overscroll.
+        // Clipped strictly to its weight(1f) viewport so overscroll bounce never overlaps the pinned bottom hub.
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .clipToBounds(),
         ) {
-            SidebarNavRow(
-                destination = SidebarDestination.Home,
-                selected = selected == SidebarDestination.Home,
-                onClick = { onSelect(SidebarDestination.Home) },
-            )
+            IosBounceColumn(
+                modifier = Modifier.fillMaxSize(),
+                scrollState = sidebarScrollState,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = ClashMetrics.SidebarTopInset,
+                            bottom = 8.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    SidebarNavRow(
+                        destination = SidebarDestination.Home,
+                        selected = selected == SidebarDestination.Home,
+                        onClick = { onSelect(SidebarDestination.Home) },
+                    )
 
-            SidebarSectionHeader("连接")
-            SidebarNavRow(
-                destination = SidebarDestination.Proxies,
-                selected = selected == SidebarDestination.Proxies,
-                onClick = { onSelect(SidebarDestination.Proxies) },
-            )
-            SidebarNavRow(
-                destination = SidebarDestination.Rules,
-                selected = selected == SidebarDestination.Rules,
-                onClick = { onSelect(SidebarDestination.Rules) },
-            )
-            SidebarNavRow(
-                destination = SidebarDestination.Activity,
-                selected = selected == SidebarDestination.Activity,
-                onClick = { onSelect(SidebarDestination.Activity) },
-            )
+                    SidebarSectionHeader("连接")
+                    SidebarNavRow(
+                        destination = SidebarDestination.Proxies,
+                        selected = selected == SidebarDestination.Proxies,
+                        onClick = { onSelect(SidebarDestination.Proxies) },
+                    )
+                    SidebarNavRow(
+                        destination = SidebarDestination.Rules,
+                        selected = selected == SidebarDestination.Rules,
+                        onClick = { onSelect(SidebarDestination.Rules) },
+                    )
+                    SidebarNavRow(
+                        destination = SidebarDestination.Activity,
+                        selected = selected == SidebarDestination.Activity,
+                        onClick = { onSelect(SidebarDestination.Activity) },
+                    )
 
-            SidebarSectionHeader("配置")
-            SidebarNavRow(
-                destination = SidebarDestination.Profiles,
-                selected = selected == SidebarDestination.Profiles,
-                onClick = { onSelect(SidebarDestination.Profiles) },
-            )
+                    SidebarSectionHeader("配置")
+                    SidebarNavRow(
+                        destination = SidebarDestination.Profiles,
+                        selected = selected == SidebarDestination.Profiles,
+                        onClick = { onSelect(SidebarDestination.Profiles) },
+                    )
+                }
+            }
         }
 
         // Pinned bottom hub + full-width hairline + About footer (ClashRegularClientShell.swift:1299-1337)
