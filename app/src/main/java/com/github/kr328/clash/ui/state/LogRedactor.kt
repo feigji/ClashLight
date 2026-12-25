@@ -42,7 +42,12 @@ object LogRedactor {
     )
 
     private val SENSITIVE_KV_REGEX = Regex(
-        """("?(?:password|passwd|pwd|secret|token|access_token|refresh_token|api_key|apikey|auth|authorization|uuid|private[_-]?key|public[_-]?key|preshared[_-]?key|psk|server[_-]?key|age[_-]?secret[_-]?key|passphrase|credential|obfs[_-]?password|sni[_-]?key)"?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]\r\n]+)""",
+        """("?(?:password|passwd|pwd|secret|token|access_token|refresh_token|api_key|apikey|auth[_-]?key|auth|authorization|uuid|private[_-]?key|public[_-]?key|preshared[_-]?key|psk|server[_-]?key|age[_-]?secret[_-]?key|short[_-]?id|passphrase|credential|obfs[_-]?password|sni[_-]?key)"?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]\r\n]+)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val AGE_SECRET_KEY_REGEX = Regex(
+        """\bAGE-SECRET-KEY-(?:PQ-)?[0-9A-Za-z]{16,}\b""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -88,10 +93,13 @@ object LogRedactor {
         // 7. Bearer / Basic tokens
         out = BEARER_BASIC_REGEX.replace(out) { m -> "${m.groupValues[1]} ***" }
 
-        // 8. Key-value secret fields (password/uuid/token/secret/psk/private-key/...)
+        // 8. Key-value secret fields (password/uuid/token/secret/psk/private-key/auth-key/short-id/...)
         out = SENSITIVE_KV_REGEX.replace(out) { m -> "${m.groupValues[1]}***" }
 
-        // 9. Standalone UUID strings
+        // 9. Bare age secret keys (AGE-SECRET-KEY-1... / AGE-SECRET-KEY-PQ-1...)
+        out = AGE_SECRET_KEY_REGEX.replace(out, "AGE-SECRET-KEY-***")
+
+        // 10. Standalone UUID strings
         out = UUID_REGEX.replace(out, "***-UUID-***")
 
         return out

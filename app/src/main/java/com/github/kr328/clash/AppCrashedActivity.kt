@@ -61,6 +61,7 @@ import com.github.kr328.clash.ui.components.IosPrimaryButton
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashLightPrefs
+import com.github.kr328.clash.ui.state.LogRedactor
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashLightTheme
 import com.github.kr328.clash.ui.theme.ClashMetrics
@@ -131,7 +132,8 @@ private fun AppCrashedScreen(
 
     LaunchedEffect(Unit) {
         crashLogs = withContext(Dispatchers.IO) {
-            runCatching { SystemLogcat.dumpCrash() }.getOrElse { "无法读取崩溃日志：${it.message}" }
+            val raw = runCatching { SystemLogcat.dumpCrash() }.getOrElse { "无法读取崩溃日志：${it.message}" }
+            LogRedactor.redact(raw)
         }
     }
 
@@ -188,7 +190,7 @@ private fun AppCrashedScreen(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "Clash Light 后台服务进程发生异常。您可以重新启动应用，或复制下方诊断日志排查问题。",
+                                        text = "Clash Light 后台服务进程发生异常。您可以重新启动应用，或复制下方已脱敏的诊断日志排查问题。",
                                         color = palette.textSecondary,
                                         fontSize = 13.5.sp,
                                         lineHeight = 19.sp,
@@ -216,14 +218,14 @@ private fun AppCrashedScreen(
                                 icon = Icons.Rounded.ContentCopy,
                                 iconColor = ClashColors.BadgeBlue,
                                 title = "复制崩溃日志",
-                                subtitle = if (crashLogs == null) "正在收集系统日志…" else "将完整崩溃堆栈复制到剪贴板",
+                                subtitle = if (crashLogs == null) "正在收集系统日志…" else "将已脱敏的崩溃日志复制到剪贴板",
                                 showChevron = false,
                                 onClick = {
-                                    val text = crashLogs.orEmpty()
+                                    val text = LogRedactor.redact(crashLogs.orEmpty())
                                     if (text.isNotBlank()) {
                                         clipboard.setText(AnnotatedString(text))
                                         scope.launch {
-                                            feedback = "已复制崩溃日志"
+                                            feedback = "已复制脱敏崩溃日志"
                                             delay(2200L)
                                             feedback = null
                                         }

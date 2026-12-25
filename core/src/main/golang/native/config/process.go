@@ -18,6 +18,7 @@ import (
 
 var processors = []processor{
 	patchExternalController, // must before patchOverride, so we only apply ExternalController in Override settings
+	patchInbound,            // must before patchOverride, so subscription inbound/controller/secret/dns.listen are stripped unless set in Override
 	patchOverride,
 	patchGeneral,
 	patchProfile,
@@ -49,6 +50,26 @@ func patchExternalController(cfg *config.RawConfig, _ string) error {
 	return nil
 }
 
+func patchInbound(cfg *config.RawConfig, _ string) error {
+	cfg.AllowLan = false
+	cfg.MixedPort = 0
+	cfg.Port = 0
+	cfg.SocksPort = 0
+	cfg.RedirPort = 0
+	cfg.TProxyPort = 0
+	cfg.ShadowSocksConfig = ""
+	cfg.VmessConfig = ""
+	cfg.Tunnels = nil
+	cfg.DNS.Listen = ""
+	cfg.ExternalControllerUnix = ""
+	cfg.ExternalControllerPipe = ""
+	cfg.Secret = ""
+	cfg.Authentication = []string{}
+	cfg.Listeners = nil
+
+	return nil
+}
+
 func patchGeneral(cfg *config.RawConfig, profileDir string) error {
 	cfg.Interface = ""
 	cfg.RoutingMark = 0
@@ -70,6 +91,7 @@ func patchDns(cfg *config.RawConfig, _ string) error {
 	if !cfg.DNS.Enable {
 		cfg.DNS = config.DefaultRawConfig().DNS
 		cfg.DNS.Enable = true
+		cfg.DNS.Listen = ""
 		cfg.DNS.NameServer = defaultNameServers
 		cfg.DNS.EnhancedMode = C.DNSFakeIP
 		cfg.DNS.FakeIPRange = defaultFakeIPRange

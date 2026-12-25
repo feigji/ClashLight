@@ -119,7 +119,10 @@ import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
 import com.github.kr328.clash.ui.state.ClashViewModel
+import com.github.kr328.clash.ui.state.NON_LOOPBACK_SECRET_REQUIRED_MESSAGE
 import com.github.kr328.clash.ui.state.TrafficFormat
+import com.github.kr328.clash.ui.state.isLoopbackExternalController
+import com.github.kr328.clash.ui.state.requiresSecretForExternalController
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
@@ -867,6 +870,7 @@ fun OverrideSettingsScreen(
     onBack: () -> Unit,
     onSaveOverride: ((ConfigurationOverride) -> Unit, String) -> Unit,
     onClearOverride: () -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
@@ -960,7 +964,18 @@ fun OverrideSettingsScreen(
                         )
                     }
 
-                    ClashGroupedSection(title = "外部控制接口 (External Controller)") {
+                    val trimmedController = externalController.trim()
+                    val trimmedSecret = secret.trim()
+                    val nonLoopbackController = trimmedController.isNotEmpty() && !isLoopbackExternalController(trimmedController)
+
+                    ClashGroupedSection(
+                        title = "外部控制接口 (External Controller)",
+                        footer = if (nonLoopbackController && trimmedSecret.isEmpty()) {
+                            "监听地址为非回环地址时必须设置访问密钥 (Secret)，否则无法保存。"
+                        } else {
+                            "回环地址（如 127.0.0.1:9090、localhost、[::1]）可留空密钥；非回环地址必须设置密钥。"
+                        },
+                    ) {
                         IosBorderlessTextField(
                             value = externalController,
                             onValueChange = { externalController = it },
@@ -977,8 +992,8 @@ fun OverrideSettingsScreen(
                         IosBorderlessTextField(
                             value = secret,
                             onValueChange = { secret = it },
-                            label = "访问密钥 (Secret，可选)",
-                            placeholder = "未设置",
+                            label = if (nonLoopbackController) "访问密钥 (Secret，必填)" else "访问密钥 (Secret，可选)",
+                            placeholder = if (nonLoopbackController) "请设置访问密钥" else "未设置",
                             singleLine = true,
                             monospace = true,
                         )
@@ -987,6 +1002,12 @@ fun OverrideSettingsScreen(
                     IosPrimaryButton(
                         text = "保存配置覆写",
                         onClick = {
+                            val cleanController = externalController.trim()
+                            val cleanSecret = secret.trim()
+                            if (requiresSecretForExternalController(cleanController, cleanSecret)) {
+                                onFeedback(NON_LOOPBACK_SECRET_REQUIRED_MESSAGE, true)
+                                return@IosPrimaryButton
+                            }
                             onSaveOverride({ target ->
                                 target.ipv6 = ipv6
                                 target.unifiedDelay = unifiedDelay
@@ -995,8 +1016,8 @@ fun OverrideSettingsScreen(
                                 target.sniffer.enable = snifferEnable
                                 target.logLevel = logLevel
                                 target.findProcessMode = findProcessMode
-                                target.externalController = externalController.trim().ifBlank { null }
-                                target.secret = secret.trim().ifBlank { null }
+                                target.externalController = cleanController.ifBlank { null }
+                                target.secret = cleanSecret.ifBlank { null }
                             }, "配置覆写已保存")
                         },
                     )

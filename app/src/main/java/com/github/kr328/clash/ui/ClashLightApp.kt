@@ -797,6 +797,7 @@ fun ClashLightApp(
                                         onBack = { navController.popBackStack() },
                                         onSaveOverride = viewModel::savePersistOverride,
                                         onClearOverride = viewModel::clearPersistOverride,
+                                        onFeedback = { msg, isErr -> viewModel.showFeedback(msg, isErr) },
                                     )
                                 }
 
