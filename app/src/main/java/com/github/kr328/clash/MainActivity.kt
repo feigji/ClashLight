@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
         applyExcludeFromRecents(uiStore.hideFromRecents)
         requestNotificationPermissionIfNeeded()
         setupShortcuts()
+        viewModel.handleExternalIntent(intent)
 
         setContent {
             ClashLightApp(
@@ -77,6 +78,12 @@ class MainActivity : ComponentActivity() {
                 },
             )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.handleExternalIntent(intent)
     }
 
     override fun onStart() {

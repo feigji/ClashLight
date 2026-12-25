@@ -49,7 +49,6 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -125,51 +125,56 @@ fun ClashCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalClashPalette.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null) 0.985f else 1f,
-        animationSpec = IosMotion.compactControlSpring(),
-        label = "cardScale",
-    )
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val borderStroke = remember(palette.cardBorder) { BorderStroke(0.5.dp, palette.cardBorder) }
 
-    val shape = RoundedCornerShape(cornerRadius)
+    // Lightweight 1.5dp shadow avoids heavy 6dp full-width RenderNode blur redraws during scroll
     val shadowModifier = if (!palette.isDark) {
         Modifier.shadow(
-            elevation = 6.dp,
+            elevation = 1.5.dp,
             shape = shape,
             clip = false,
-            ambientColor = Color(0x14000000),
-            spotColor = Color(0x10000000),
+            ambientColor = Color(0x0E000000),
+            spotColor = Color(0x0A000000),
         )
     } else {
         Modifier
     }
 
-    val cardModifier = modifier
-        .fillMaxWidth()
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-        .then(shadowModifier)
+    val cardModifier = if (onClick != null) {
+        val interactionSource = remember { MutableInteractionSource() }
+        val pressed by interactionSource.collectIsPressedAsState()
+        val scaleState = animateFloatAsState(
+            targetValue = if (pressed) 0.985f else 1f,
+            animationSpec = IosMotion.compactControlSpring(),
+            label = "cardScale",
+        )
+        modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .then(shadowModifier)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+    } else {
+        modifier
+            .fillMaxWidth()
+            .then(shadowModifier)
+    }
 
     Surface(
-        modifier = if (onClick != null) {
-            cardModifier
-                .clip(shape)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick,
-                )
-        } else {
-            cardModifier
-        },
+        modifier = cardModifier,
         shape = shape,
         color = palette.card,
         shadowElevation = 0.dp,
-        border = BorderStroke(0.5.dp, palette.cardBorder),
+        border = borderStroke,
     ) {
         Column(content = content)
     }
@@ -582,7 +587,7 @@ fun IosCircleIconButton(
                 spotColor = Color(0x10000000),
             )
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .iosPressScaleClickable(pressedScale = 0.90f, onClick = onClick),
         shape = CircleShape,
         color = palette.card,
         border = BorderStroke(0.5.dp, palette.cardBorder),
@@ -599,10 +604,12 @@ fun ClashTopBar(
     onBack: (() -> Unit)? = null,
     centeredTitle: Boolean = onBack != null,
     maxContentWidth: Dp = LocalClashAdaptiveLayout.current.detailMaxWidth,
+    titleTrailing: (@Composable RowScope.() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
+    val useCenteredOverlay = centeredTitle && titleTrailing == null
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -633,16 +640,25 @@ fun ClashTopBar(
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                     }
-                    if (!centeredTitle) {
-                        Text(
-                            text = title,
-                            color = palette.textPrimary,
-                            fontSize = if (onBack == null) 22.sp else 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    if (!useCenteredOverlay) {
+                        Row(
                             modifier = Modifier.weight(1f),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = title,
+                                color = palette.textPrimary,
+                                fontSize = if (onBack == null) 22.sp else 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (titleTrailing != null) {
+                                titleTrailing()
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                     } else {
                         Spacer(modifier = Modifier.weight(1f))
                     }
@@ -652,7 +668,7 @@ fun ClashTopBar(
                         content = actions,
                     )
                 }
-                if (centeredTitle) {
+                if (useCenteredOverlay) {
                     Text(
                         text = title,
                         color = palette.textPrimary,
@@ -703,6 +719,9 @@ fun LatencySpinningArc(
 /**
  * Matches iOS ClashRateSparkline (ClashHomeView.swift:1614, ClashRateSparkline.swift:9-60):
  * height = 34dp, strokeWidth = 1.5dp, area gradient 0.24 -> 0.02, blue download + green upload.
+ *
+ * Uses `drawWithCache` so Path / Brush / Stroke instances are cached across scroll frames and
+ * rebuilt only when traffic samples or canvas size change.
  */
 @Composable
 fun TrafficSparkline(
@@ -710,70 +729,85 @@ fun TrafficSparkline(
     downloadSamples: List<Long>,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalClashPalette.current
-    Canvas(
+    val dividerColor = LocalClashPalette.current.divider
+    Spacer(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp),
-    ) {
-        val count = maxOf(uploadSamples.size, downloadSamples.size, 2)
-        val maxVal = maxOf(
-            uploadSamples.maxOrNull() ?: 0L,
-            downloadSamples.maxOrNull() ?: 0L,
-            1024L,
-        ).toFloat()
+            .height(34.dp)
+            .drawWithCache {
+                val count = maxOf(uploadSamples.size, downloadSamples.size, 2)
+                val maxVal = maxOf(
+                    uploadSamples.maxOrNull() ?: 0L,
+                    downloadSamples.maxOrNull() ?: 0L,
+                    1024L,
+                ).toFloat()
 
-        drawLine(
-            color = palette.divider,
-            start = Offset(0f, size.height - 1f),
-            end = Offset(size.width, size.height - 1f),
-            strokeWidth = 0.75.dp.toPx(),
-        )
+                val bottomPad = 2.dp.toPx()
+                val verticalSpan = (size.height - 6.dp.toPx()).coerceAtLeast(1f)
+                val baselineStroke = 0.75.dp.toPx()
+                val lineStroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                val stepX = size.width / (count - 1).coerceAtLeast(1)
 
-        fun drawSeries(samples: List<Long>, strokeColor: Color) {
-            if (samples.size < 2) return
-            val stepX = size.width / (count - 1).coerceAtLeast(1)
-            val offsetX = (count - samples.size) * stepX
-            val linePath = Path()
-            val fillPath = Path()
-
-            samples.forEachIndexed { idx, value ->
-                val x = offsetX + idx * stepX
-                val ratio = (value.toFloat() / maxVal).coerceIn(0f, 1f)
-                val y = size.height - 2.dp.toPx() - ratio * (size.height - 6.dp.toPx())
-                if (idx == 0) {
-                    linePath.moveTo(x, y)
-                    fillPath.moveTo(x, size.height)
-                    fillPath.lineTo(x, y)
-                } else {
-                    linePath.lineTo(x, y)
-                    fillPath.lineTo(x, y)
+                fun buildSeriesPaths(samples: List<Long>): Pair<Path, Path>? {
+                    if (samples.size < 2) return null
+                    val offsetX = (count - samples.size) * stepX
+                    val linePath = Path()
+                    val fillPath = Path()
+                    for (idx in samples.indices) {
+                        val x = offsetX + idx * stepX
+                        val ratio = (samples[idx].toFloat() / maxVal).coerceIn(0f, 1f)
+                        val y = size.height - bottomPad - ratio * verticalSpan
+                        if (idx == 0) {
+                            linePath.moveTo(x, y)
+                            fillPath.moveTo(x, size.height)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            linePath.lineTo(x, y)
+                            fillPath.lineTo(x, y)
+                        }
+                        if (idx == samples.lastIndex) {
+                            fillPath.lineTo(x, size.height)
+                            fillPath.close()
+                        }
+                    }
+                    return linePath to fillPath
                 }
-                if (idx == samples.lastIndex) {
-                    fillPath.lineTo(x, size.height)
-                    fillPath.close()
-                }
-            }
 
-            drawPath(
-                path = fillPath,
-                brush = Brush.verticalGradient(
+                val downloadPaths = buildSeriesPaths(downloadSamples)
+                val uploadPaths = buildSeriesPaths(uploadSamples)
+                val downloadFillBrush = Brush.verticalGradient(
                     colors = listOf(
-                        strokeColor.copy(alpha = 0.24f),
-                        strokeColor.copy(alpha = 0.02f),
+                        ClashColors.StatusBlue.copy(alpha = 0.24f),
+                        ClashColors.StatusBlue.copy(alpha = 0.02f),
                     ),
-                ),
-            )
-            drawPath(
-                path = linePath,
-                color = strokeColor.copy(alpha = 0.9f),
-                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round),
-            )
-        }
+                )
+                val uploadFillBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        ClashColors.StatusGreen.copy(alpha = 0.24f),
+                        ClashColors.StatusGreen.copy(alpha = 0.02f),
+                    ),
+                )
+                val downloadStrokeColor = ClashColors.StatusBlue.copy(alpha = 0.9f)
+                val uploadStrokeColor = ClashColors.StatusGreen.copy(alpha = 0.9f)
 
-        drawSeries(downloadSamples, ClashColors.StatusBlue)
-        drawSeries(uploadSamples, ClashColors.StatusGreen)
-    }
+                onDrawBehind {
+                    drawLine(
+                        color = dividerColor,
+                        start = Offset(0f, size.height - 1f),
+                        end = Offset(size.width, size.height - 1f),
+                        strokeWidth = baselineStroke,
+                    )
+                    if (downloadPaths != null) {
+                        drawPath(path = downloadPaths.second, brush = downloadFillBrush)
+                        drawPath(path = downloadPaths.first, color = downloadStrokeColor, style = lineStroke)
+                    }
+                    if (uploadPaths != null) {
+                        drawPath(path = uploadPaths.second, brush = uploadFillBrush)
+                        drawPath(path = uploadPaths.first, color = uploadStrokeColor, style = lineStroke)
+                    }
+                }
+            },
+    )
 }
 
 /**

@@ -87,17 +87,6 @@ class AppSettingsDesign(
                     requests.trySend(Request.ReCreateAllActivities)
                 }
             }
-
-            category(R.string.service)
-
-            switch(
-                value = srvStore::dynamicNotification,
-                icon = R.drawable.ic_baseline_domain,
-                title = R.string.show_traffic,
-                summary = R.string.show_traffic_summary
-            ) {
-                enabled = !running
-            }
         }
 
         binding.content.addView(screen.root)

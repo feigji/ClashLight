@@ -3,9 +3,12 @@ package com.github.kr328.clash.ui.state
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.log.Log
+import com.github.kr328.clash.common.util.uuid
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.ConfigurationOverride
 import com.github.kr328.clash.core.model.FetchStatus
@@ -22,6 +25,7 @@ import com.github.kr328.clash.remote.StatusClient
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.remote.ILogObserver
 import com.github.kr328.clash.service.store.ServiceStore
+import com.github.kr328.clash.service.util.ProfileNamePolicy
 import com.github.kr328.clash.ui.theme.ClashAccent
 import com.github.kr328.clash.ui.theme.ClashThemeMode
 import com.github.kr328.clash.util.startClashService
@@ -91,6 +95,7 @@ data class LanShareState(
     val localAddresses: List<Pair<String, String>> = emptyList(),
 )
 
+@Immutable
 data class EgressIpState(
     val address: String? = null,
     val country: String? = null,
@@ -115,6 +120,34 @@ data class CoreConnectionItem(
     val download: Long = 0L,
     val startMillis: Long = 0L,
 )
+
+@Immutable
+data class CoreRequestHistoryItem(
+    val id: String,
+    val connection: CoreConnectionItem,
+    val firstSeenMillis: Long,
+    val lastSeenMillis: Long,
+    val closedAtMillis: Long? = null,
+) {
+    val isActive: Boolean
+        get() = closedAtMillis == null
+}
+
+sealed interface DeepLinkAction {
+    data class OpenProfileImport(
+        val url: String,
+        val name: String,
+        val intervalMinutes: Long,
+    ) : DeepLinkAction
+
+    data class OpenProfiles(
+        val focusProfileUuid: UUID? = null,
+    ) : DeepLinkAction
+
+    data class OpenActivity(
+        val tabIndex: Int = 0,
+    ) : DeepLinkAction
+}
 
 @Serializable
 data class CoreConnectionsSnapshot(
@@ -164,11 +197,26 @@ data class BackupProfileRef(
     val interval: Long,
 )
 
+@Immutable
+data class LiveTrafficState(
+    val elapsedText: String = "00:00:00",
+    val uploadSpeedBytes: Long = 0L,
+    val downloadSpeedBytes: Long = 0L,
+    val uploadTotalBytes: Long = 0L,
+    val downloadTotalBytes: Long = 0L,
+    val uploadHistory: List<Long> = EMPTY_TRAFFIC_HISTORY,
+    val downloadHistory: List<Long> = EMPTY_TRAFFIC_HISTORY,
+    val version: Int = 0,
+) {
+    companion object {
+        val EMPTY_TRAFFIC_HISTORY: List<Long> = List(30) { 0L }
+    }
+}
+
 data class ClashUiState(
     val isRunning: Boolean = false,
     val isTransitioning: Boolean = false,
     val startTimeMillis: Long = 0L,
-    val elapsedText: String = "00:00:00",
     val activeProfile: Profile? = null,
     val profiles: List<Profile> = emptyList(),
     val profileNodeCounts: Map<UUID, Int> = emptyMap(),
@@ -187,16 +235,11 @@ data class ClashUiState(
     val proxyRowDensity: ProxyRowDensity = ProxyRowDensity.Standard,
     val proxyExcludeNotSelectable: Boolean = false,
     val rulesSummary: RulesSummary = RulesSummary(),
-    val uploadSpeedBytes: Long = 0L,
-    val downloadSpeedBytes: Long = 0L,
-    val uploadTotalBytes: Long = 0L,
-    val downloadTotalBytes: Long = 0L,
-    val uploadHistory: List<Long> = List(30) { 0L },
-    val downloadHistory: List<Long> = List(30) { 0L },
     val egressIp: EgressIpState = EgressIpState(),
     val lanIp: String? = null,
     val lanInterfaceLabel: String? = null,
     val connections: List<CoreConnectionItem> = emptyList(),
+    val requestHistory: List<CoreRequestHistoryItem> = emptyList(),
     val runtimeStats: CoreRuntimeStats = CoreRuntimeStats(),
     val dnsQueryResult: CoreDnsQueryResult? = null,
     val isQueryingDns: Boolean = false,
@@ -245,6 +288,19 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     )
     val state: StateFlow<ClashUiState> = _state.asStateFlow()
 
+    /**
+     * High-frequency 1s live traffic & elapsed state isolated from [ClashUiState] so ticks never
+     * trigger full-app / full-Home recompositions during scrolling.
+     */
+    private val _trafficState = MutableStateFlow(LiveTrafficState())
+    val trafficState: StateFlow<LiveTrafficState> = _trafficState.asStateFlow()
+
+    private val _pendingDeepLink = MutableStateFlow<DeepLinkAction?>(null)
+    val pendingDeepLink: StateFlow<DeepLinkAction?> = _pendingDeepLink.asStateFlow()
+
+    private val requestHistoryLock = Any()
+    private val requestHistoryMap = LinkedHashMap<String, CoreRequestHistoryItem>()
+
     private var tickerJob: Job? = null
     private var feedbackJob: Job? = null
     private var sweepJob: Job? = null
@@ -252,14 +308,16 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     private val broadcastObserver = object : Broadcasts.Observer {
         override fun onServiceRecreated() {
+            _trafficState.value = LiveTrafficState()
+            val updatedHistory = markAllRequestsClosed()
             _state.update {
                 it.copy(
                     isRunning = false,
                     isTransitioning = false,
                     startTimeMillis = 0L,
-                    elapsedText = "00:00:00",
                     egressIp = EgressIpState(),
                     connections = emptyList(),
+                    requestHistory = updatedHistory,
                 )
             }
             refreshAll()
@@ -283,18 +341,16 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         override fun onStopped(cause: String?) {
             stopTrafficTicker()
             egressJob?.cancel()
+            _trafficState.value = LiveTrafficState()
+            val updatedHistory = markAllRequestsClosed()
             _state.update {
                 it.copy(
                     isRunning = false,
                     isTransitioning = false,
                     startTimeMillis = 0L,
-                    elapsedText = "00:00:00",
-                    uploadSpeedBytes = 0L,
-                    downloadSpeedBytes = 0L,
-                    uploadHistory = List(30) { 0L },
-                    downloadHistory = List(30) { 0L },
                     egressIp = EgressIpState(),
                     connections = emptyList(),
+                    requestHistory = updatedHistory,
                     singleNodeDelays = emptyMap(),
                 )
             }
@@ -357,6 +413,44 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     fun onForeground() {
         syncInitialStatus()
         refreshAll()
+    }
+
+    fun handleExternalIntent(intent: Intent?) {
+        if (intent == null) return
+
+        val importUrl = intent.getStringExtra(Intents.EXTRA_IMPORT_URL)?.trim()
+        if (!importUrl.isNullOrEmpty()) {
+            val importName = intent.getStringExtra(Intents.EXTRA_IMPORT_NAME)?.trim().orEmpty()
+            val interval = intent.getLongExtra(Intents.EXTRA_IMPORT_INTERVAL_MINUTES, 0L)
+            _pendingDeepLink.value = DeepLinkAction.OpenProfileImport(
+                url = importUrl,
+                name = importName,
+                intervalMinutes = interval,
+            )
+            intent.removeExtra(Intents.EXTRA_IMPORT_URL)
+            intent.removeExtra(Intents.EXTRA_IMPORT_NAME)
+            intent.removeExtra(Intents.EXTRA_IMPORT_INTERVAL_MINUTES)
+            intent.removeExtra(Intents.EXTRA_OPEN_PROFILES)
+            return
+        }
+
+        if (intent.getBooleanExtra(Intents.EXTRA_OPEN_PROFILES, false)) {
+            val focusUuid = intent.uuid
+            _pendingDeepLink.value = DeepLinkAction.OpenProfiles(focusProfileUuid = focusUuid)
+            intent.removeExtra(Intents.EXTRA_OPEN_PROFILES)
+            refreshProfiles()
+            return
+        }
+
+        val activityTab = intent.getIntExtra(Intents.EXTRA_OPEN_ACTIVITY_TAB, -1)
+        if (activityTab in 0..2) {
+            _pendingDeepLink.value = DeepLinkAction.OpenActivity(tabIndex = activityTab)
+            intent.removeExtra(Intents.EXTRA_OPEN_ACTIVITY_TAB)
+        }
+    }
+
+    fun consumeDeepLink() {
+        _pendingDeepLink.value = null
     }
 
     private fun syncInitialStatus() {
@@ -540,16 +634,92 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshConnections() {
         viewModelScope.launch(Dispatchers.IO) {
             if (!_state.value.isRunning) {
-                _state.update { it.copy(connections = emptyList()) }
+                val closedHistory = markAllRequestsClosed()
+                _state.update { it.copy(connections = emptyList(), requestHistory = closedHistory) }
                 return@launch
             }
             runCatching {
                 val raw = withClash { queryConnectionsJson() }
                 val snap = json.decodeFromString(CoreConnectionsSnapshot.serializer(), raw)
-                _state.update { it.copy(connections = snap.connections) }
+                val history = mergeConnectionSnapshot(snap.connections)
+                _state.update {
+                    it.copy(
+                        connections = snap.connections,
+                        requestHistory = history,
+                    )
+                }
             }.onFailure {
                 Log.w("Refresh connections failed: ${it.message}")
             }
+        }
+    }
+
+    fun clearRequestHistory() {
+        synchronized(requestHistoryLock) {
+            requestHistoryMap.clear()
+        }
+        _state.update { it.copy(requestHistory = emptyList()) }
+        showFeedback("已清空请求历史")
+    }
+
+    private fun mergeConnectionSnapshot(
+        activeConnections: List<CoreConnectionItem>,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<CoreRequestHistoryItem> = synchronized(requestHistoryLock) {
+        val activeIds = HashSet<String>(activeConnections.size * 2)
+        for (conn in activeConnections) {
+            if (conn.id.isBlank()) continue
+            activeIds.add(conn.id)
+            val existing = requestHistoryMap[conn.id]
+            val firstSeen = existing?.firstSeenMillis
+                ?: conn.startMillis.takeIf { it > 0L }
+                ?: nowMillis
+            requestHistoryMap[conn.id] = CoreRequestHistoryItem(
+                id = conn.id,
+                connection = conn,
+                firstSeenMillis = firstSeen,
+                lastSeenMillis = nowMillis,
+                closedAtMillis = null,
+            )
+        }
+
+        val iterator = requestHistoryMap.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val item = entry.value
+            if (item.closedAtMillis == null && entry.key !in activeIds) {
+                entry.setValue(item.copy(closedAtMillis = nowMillis))
+            }
+        }
+
+        val sorted = requestHistoryMap.values.sortedByDescending { item ->
+            item.connection.startMillis.takeIf { it > 0L } ?: item.firstSeenMillis
+        }
+        val maxEntries = 300
+        if (sorted.size > maxEntries) {
+            val kept = sorted.take(maxEntries)
+            requestHistoryMap.clear()
+            kept.forEach { requestHistoryMap[it.id] = it }
+            kept
+        } else {
+            sorted
+        }
+    }
+
+    private fun markAllRequestsClosed(
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<CoreRequestHistoryItem> = synchronized(requestHistoryLock) {
+        if (requestHistoryMap.isEmpty()) return@synchronized emptyList()
+        val iterator = requestHistoryMap.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val item = entry.value
+            if (item.closedAtMillis == null) {
+                entry.setValue(item.copy(closedAtMillis = nowMillis))
+            }
+        }
+        requestHistoryMap.values.sortedByDescending { item ->
+            item.connection.startMillis.takeIf { it > 0L } ?: item.firstSeenMillis
         }
     }
 
@@ -746,7 +916,9 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     val upTotal = TrafficFormat.unpackUploadBytes(total)
                     val downTotal = TrafficFormat.unpackDownloadBytes(total)
                     val startedAt = _state.value.startTimeMillis.takeIf { it > 0L }
-                        ?: statusClient.runningStatus()?.startTimeMillis
+                        ?: statusClient.runningStatus()?.startTimeMillis?.also { t ->
+                            if (t > 0L) _state.update { it.copy(startTimeMillis = t) }
+                        }
                         ?: 0L
                     val elapsed = if (startedAt > 0L) {
                         TrafficFormat.formatDuration(System.currentTimeMillis() - startedAt)
@@ -754,16 +926,16 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                         "00:00:00"
                     }
 
-                    _state.update { s ->
-                        s.copy(
-                            startTimeMillis = startedAt,
+                    _trafficState.update { t ->
+                        t.copy(
                             elapsedText = elapsed,
                             uploadSpeedBytes = upNow,
                             downloadSpeedBytes = downNow,
                             uploadTotalBytes = upTotal,
                             downloadTotalBytes = downTotal,
-                            uploadHistory = (s.uploadHistory.drop(1) + upNow),
-                            downloadHistory = (s.downloadHistory.drop(1) + downNow),
+                            uploadHistory = (t.uploadHistory.drop(1) + upNow),
+                            downloadHistory = (t.downloadHistory.drop(1) + downNow),
+                            version = t.version + 1,
                         )
                     }
                 }
@@ -1039,6 +1211,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         onComplete: (Boolean) -> Unit,
     ) {
         val cleanUrl = url.trim()
+        val userProvidedName = name.trim().isNotEmpty()
         val inferredName = runCatching {
             Uri.parse(cleanUrl).host?.removePrefix("www.")?.takeIf { it.isNotBlank() }
         }.getOrNull() ?: "新订阅配置"
@@ -1053,26 +1226,36 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _state.update { it.copy(profileCommitStatus = "正在下载配置…") }
             var createdUuid: UUID? = null
+            var finalName = cleanName
             try {
                 withProfile {
                     val uuid = create(Profile.Type.Url, cleanName, cleanUrl)
                     createdUuid = uuid
+                    if (userProvidedName) {
+                        ProfileNamePolicy.markUserNamed(serviceStore, uuid)
+                    } else {
+                        ProfileNamePolicy.markAutoNamed(serviceStore, uuid)
+                    }
                     patch(uuid, cleanName, cleanUrl, intervalMs, null)
                     commit(uuid) { status ->
                         _state.update { it.copy(profileCommitStatus = formatFetchStatus(status)) }
                     }
                     val committed = queryByUUID(uuid)
                     if (committed != null && committed.imported) {
+                        finalName = committed.name
                         setActive(committed)
                     }
                 }
                 _state.update { it.copy(profileCommitStatus = null) }
                 refreshProfiles()
                 refreshRulesForActiveProfile()
-                showFeedback("已导入并选中「$cleanName」")
+                showFeedback("已导入并选中「$finalName」")
                 onComplete(true)
             } catch (e: Exception) {
-                createdUuid?.let { id -> runCatching { withProfile { release(id) } } }
+                createdUuid?.let { id ->
+                    ProfileNamePolicy.clearPolicy(serviceStore, id)
+                    runCatching { withProfile { release(id) } }
+                }
                 _state.update { it.copy(profileCommitStatus = null) }
                 showFeedback("导入失败：${e.message ?: "请检查网络或配置格式"}", isError = true)
                 onComplete(false)
@@ -1126,20 +1309,33 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         val cleanName = newName.trim().ifBlank { profile.name }
         val cleanUrl = newUrl.trim()
         val intervalMs = if (intervalMinutes > 0L) intervalMinutes.coerceAtLeast(15L) * 60_000L else 0L
+        val renamedByUser = cleanName != profile.name
 
         viewModelScope.launch {
             _state.update { it.copy(profileCommitStatus = "正在保存并校验配置…") }
+            var finalName = cleanName
             try {
+                if (renamedByUser) {
+                    ProfileNamePolicy.markUserNamed(serviceStore, profile.uuid)
+                } else {
+                    val key = profile.uuid.toString()
+                    if (key !in serviceStore.autoNamedProfiles && key !in serviceStore.userNamedProfiles &&
+                        !ProfileNamePolicy.isGeneratedFallbackName(profile.name, profile.source)
+                    ) {
+                        ProfileNamePolicy.markUserNamed(serviceStore, profile.uuid)
+                    }
+                }
                 withProfile {
                     patch(profile.uuid, cleanName, cleanUrl, intervalMs, profile.ageSecretKey)
                     commit(profile.uuid) { status ->
                         _state.update { it.copy(profileCommitStatus = formatFetchStatus(status)) }
                     }
+                    finalName = queryByUUID(profile.uuid)?.name ?: cleanName
                 }
                 _state.update { it.copy(profileCommitStatus = null) }
                 refreshProfiles()
                 refreshRulesForActiveProfile()
-                showFeedback("已保存配置「$cleanName」")
+                showFeedback("已保存配置「$finalName」")
                 onComplete(true)
             } catch (e: Exception) {
                 _state.update { it.copy(profileCommitStatus = null) }
@@ -1158,9 +1354,12 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(isUpdatingProfiles = true) }
             try {
                 withProfile { update(profile.uuid) }
+                val updatedName = runCatching {
+                    withProfile { queryByUUID(profile.uuid)?.name }
+                }.getOrNull() ?: profile.name
                 refreshProfiles()
                 refreshRulesForActiveProfile()
-                showFeedback("已更新「${profile.name}」")
+                showFeedback("已更新「$updatedName」")
             } catch (e: Exception) {
                 showFeedback("更新失败：${e.message}", isError = true)
             } finally {

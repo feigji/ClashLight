@@ -12,6 +12,7 @@ import com.github.kr328.clash.service.data.PendingDao
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.remote.IFetchObserver
 import com.github.kr328.clash.service.store.ServiceStore
+import com.github.kr328.clash.service.util.ProfileNamePolicy
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.service.util.pendingDir
 import com.github.kr328.clash.service.util.processingDir
@@ -56,19 +57,27 @@ object ProfileProcessor {
                         context.processingDir.copyRecursively(context.importedDir.resolve(snapshot.uuid.toString()))
 
                         val old = ImportedDao().queryByUUID(snapshot.uuid)
+                        val store = ServiceStore(context)
+                        val adoptedName = resolveAdoptedName(
+                            uuid = snapshot.uuid,
+                            currentName = snapshot.name,
+                            source = snapshot.source,
+                            suggestedTitle = subscriptionInfo?.subTitle,
+                            store = store,
+                        )
                         val updateInterval = subscriptionInfo?.subUpdateInterval
                             ?.takeIf { old == null && snapshot.interval == 0L }
                             ?: snapshot.interval
                         val new = Imported(
                             snapshot.uuid,
-                            snapshot.name,
+                            adoptedName,
                             snapshot.type,
                             snapshot.source,
                             updateInterval,
-                            subscriptionInfo?.subUpload ?: 0,
-                            subscriptionInfo?.subDownload ?: 0,
-                            subscriptionInfo?.subTotal ?: 0,
-                            subscriptionInfo?.subExpire ?: 0,
+                            subscriptionInfo?.subUpload ?: old?.upload ?: 0,
+                            subscriptionInfo?.subDownload ?: old?.download ?: 0,
+                            subscriptionInfo?.subTotal ?: old?.total ?: 0,
+                            subscriptionInfo?.subExpire ?: old?.expire ?: 0,
                             old?.createdAt ?: System.currentTimeMillis(),
                             ageSecretKey = snapshot.ageSecretKey
                         )
@@ -115,16 +124,28 @@ object ProfileProcessor {
                         context.importedDir.resolve(snapshot.uuid.toString()).deleteRecursively()
                         context.processingDir.copyRecursively(context.importedDir.resolve(snapshot.uuid.toString()))
 
-                        val upload = subscriptionInfo?.subUpload
-                        if (upload != null) {
-                            ImportedDao().update(
-                                imported.copy(
-                                    upload = upload,
-                                    download = subscriptionInfo.subDownload ?: 0,
-                                    total = subscriptionInfo.subTotal ?: 0,
-                                    expire = subscriptionInfo.subExpire ?: 0,
-                                )
-                            )
+                        val store = ServiceStore(context)
+                        val nextName = resolveAdoptedName(
+                            uuid = imported.uuid,
+                            currentName = imported.name,
+                            source = imported.source,
+                            suggestedTitle = subscriptionInfo?.subTitle,
+                            store = store,
+                        )
+                        val nextInterval = subscriptionInfo?.subUpdateInterval
+                            ?.takeIf { imported.interval == 0L }
+                            ?: imported.interval
+                        val hasTraffic = subscriptionInfo?.subUpload != null
+                        val updated = imported.copy(
+                            name = nextName,
+                            interval = nextInterval,
+                            upload = if (hasTraffic) subscriptionInfo?.subUpload ?: 0 else imported.upload,
+                            download = if (hasTraffic) subscriptionInfo?.subDownload ?: 0 else imported.download,
+                            total = if (hasTraffic) subscriptionInfo?.subTotal ?: 0 else imported.total,
+                            expire = if (hasTraffic) subscriptionInfo?.subExpire ?: 0 else imported.expire,
+                        )
+                        if (updated != imported) {
+                            ImportedDao().update(updated)
                         }
 
                         context.sendProfileChanged(snapshot.uuid)
@@ -132,6 +153,24 @@ object ProfileProcessor {
                 }
             }
         }
+    }
+
+    private suspend fun resolveAdoptedName(
+        uuid: UUID,
+        currentName: String,
+        source: String,
+        suggestedTitle: String?,
+        store: ServiceStore,
+    ): String {
+        val suggested = suggestedTitle?.trim()?.takeIf { it.isNotEmpty() } ?: return currentName
+        if (!ProfileNamePolicy.shouldAdoptSuggestedName(uuid, currentName, source, store)) {
+            return currentName
+        }
+        val otherNames = ImportedDao().queryAllUUIDs()
+            .filter { it != uuid }
+            .mapNotNull { ImportedDao().queryByUUID(it)?.name }
+        ProfileNamePolicy.markAutoNamed(store, uuid)
+        return ProfileNamePolicy.deduplicated(suggested, otherNames)
     }
 
     private suspend fun fetchProfile(
@@ -166,6 +205,7 @@ object ProfileProcessor {
             profileLock.withLock {
                 ImportedDao().remove(uuid)
                 PendingDao().remove(uuid)
+                ProfileNamePolicy.clearPolicy(ServiceStore(context), uuid)
 
                 val pending = context.pendingDir.resolve(uuid.toString())
                 val imported = context.importedDir.resolve(uuid.toString())

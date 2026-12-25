@@ -27,4 +27,11 @@ object Intents {
     const val EXTRA_STOP_REASON = "stop_reason"
     const val EXTRA_UUID = "uuid"
     const val EXTRA_FAIL_REASON = "fail_reason"
+
+    // Compose navigation deep-link extras (MainActivity)
+    const val EXTRA_OPEN_PROFILES = "open_profiles"
+    const val EXTRA_IMPORT_URL = "import_url"
+    const val EXTRA_IMPORT_NAME = "import_name"
+    const val EXTRA_IMPORT_INTERVAL_MINUTES = "import_interval_minutes"
+    const val EXTRA_OPEN_ACTIVITY_TAB = "open_activity_tab"
 }

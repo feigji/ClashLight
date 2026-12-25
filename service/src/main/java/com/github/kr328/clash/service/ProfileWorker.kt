@@ -100,31 +100,55 @@ class ProfileWorker : BaseService() {
     }
 
     private fun createChannels() {
-        NotificationManagerCompat.from(this).createNotificationChannelsCompat(
-            listOf(
-                NotificationChannelCompat.Builder(
-                    SERVICE_CHANNEL,
-                    NotificationManagerCompat.IMPORTANCE_LOW
-                ).setName(getString(R.string.profile_service_status)).build(),
-                NotificationChannelCompat.Builder(
-                    STATUS_CHANNEL,
-                    NotificationManagerCompat.IMPORTANCE_LOW
-                ).setName(getString(R.string.profile_process_status)).build(),
-                NotificationChannelCompat.Builder(
-                    RESULT_CHANNEL,
-                    NotificationManagerCompat.IMPORTANCE_DEFAULT
-                ).setName(getString(R.string.profile_process_result)).build()
-            )
-        )
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val nm = getSystemService(android.app.NotificationManager::class.java)
+            val serviceChannel = android.app.NotificationChannel(
+                SERVICE_CHANNEL,
+                getString(R.string.profile_service_status),
+                android.app.NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+                setShowBadge(false)
+                setSound(null, null)
+                enableLights(false)
+                enableVibration(false)
+            }
+            val statusChannel = android.app.NotificationChannel(
+                STATUS_CHANNEL,
+                getString(R.string.profile_process_status),
+                android.app.NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+                setShowBadge(false)
+                setSound(null, null)
+                enableLights(false)
+                enableVibration(false)
+            }
+            val resultChannel = android.app.NotificationChannel(
+                RESULT_CHANNEL,
+                getString(R.string.profile_process_result),
+                android.app.NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+                setShowBadge(false)
+                setSound(null, null)
+            }
+            nm?.createNotificationChannels(listOf(serviceChannel, statusChannel, resultChannel))
+        }
     }
 
     private fun foreground() {
         val notification = NotificationCompat.Builder(this, SERVICE_CHANNEL)
-            .setContentTitle(getString(R.string.profile_updater))
-            .setContentText(getString(R.string.running))
+            .setContentTitle(getString(R.string.clash_light_notification_title))
+            .setContentText(getString(R.string.profile_updater))
             .setColor(getColorCompat(R.color.color_clash))
             .setSmallIcon(R.drawable.ic_logo_service)
             .setOngoing(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .setOnlyAlertOnce(true)
             .build()
 
@@ -160,7 +184,15 @@ class ProfileWorker : BaseService() {
         val intent = PendingIntent.getActivity(
             this,
             id,
-            Intent().setComponent(Components.PROPERTIES_ACTIVITY).setUUID(uuid),
+            Intent()
+                .setComponent(Components.MAIN_ACTIVITY)
+                .setUUID(uuid)
+                .putExtra(Intents.EXTRA_OPEN_PROFILES, true)
+                .setFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                ),
             pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
         )
 
@@ -205,9 +237,9 @@ class ProfileWorker : BaseService() {
     }
 
     companion object {
-        private const val SERVICE_CHANNEL = "profile_service_channel"
-        private const val STATUS_CHANNEL = "profile_status_channel"
-        private const val RESULT_CHANNEL = "profile_result_channel"
+        private const val SERVICE_CHANNEL = "profile_service_channel_v2"
+        private const val STATUS_CHANNEL = "profile_status_channel_v2"
+        private const val RESULT_CHANNEL = "profile_result_channel_v2"
     }
 
     override fun onBind(intent: Intent?): IBinder {

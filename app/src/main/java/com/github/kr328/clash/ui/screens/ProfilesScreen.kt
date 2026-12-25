@@ -4,7 +4,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,23 +39,14 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -80,12 +70,22 @@ import androidx.compose.ui.unit.sp
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.ClashGroupedSection
+import com.github.kr328.clash.ui.components.IosActionItem
+import com.github.kr328.clash.ui.components.IosActionSheet
+import com.github.kr328.clash.ui.components.IosAlertDialog
+import com.github.kr328.clash.ui.components.IosBorderlessTextField
 import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosCircleIconButton
+import com.github.kr328.clash.ui.components.IosIconTapButton
+import com.github.kr328.clash.ui.components.IosInlineFieldRow
+import com.github.kr328.clash.ui.components.IosModalSheet
 import com.github.kr328.clash.ui.components.LatencySpinningArc
+import com.github.kr328.clash.ui.components.iosPressScaleClickable
+import com.github.kr328.clash.ui.components.iosRowClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
+import com.github.kr328.clash.ui.state.DeepLinkAction
 import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
@@ -106,7 +106,6 @@ import java.util.concurrent.TimeUnit
  * - 覆写库 card (real Android ConfigurationOverride; no fake iOS-only Module/Node/Rule libraries)
  * - 添加配置 card: URL field + blue square paste/import button, 扫描二维码, 导入文件
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfilesScreen(
     state: ClashUiState,
@@ -121,6 +120,8 @@ fun ProfilesScreen(
     onDeleteProfile: (Profile) -> Unit,
     onOpenFiles: (Profile) -> Unit,
     onOpenOverrides: () -> Unit,
+    pendingExternalImport: DeepLinkAction.OpenProfileImport? = null,
+    onConsumeExternalImport: () -> Unit = {},
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
@@ -130,10 +131,21 @@ fun ProfilesScreen(
     var sortByName by rememberSaveable { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
     var showUrlModal by remember { mutableStateOf(false) }
+    var modalInitialName by remember { mutableStateOf("") }
     var modalInitialUrl by remember { mutableStateOf("") }
+    var modalInitialIntervalMinutes by remember { mutableLongStateOf(0L) }
     var inspectTarget by remember { mutableStateOf<Profile?>(null) }
     var editTarget by remember { mutableStateOf<Profile?>(null) }
     var deleteConfirmTarget by remember { mutableStateOf<Profile?>(null) }
+
+    LaunchedEffect(pendingExternalImport) {
+        val pending = pendingExternalImport ?: return@LaunchedEffect
+        modalInitialName = pending.name
+        modalInitialUrl = pending.url
+        modalInitialIntervalMinutes = pending.intervalMinutes
+        showUrlModal = true
+        onConsumeExternalImport()
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -147,7 +159,9 @@ fun ProfilesScreen(
         if (result is QRResult.QRSuccess) {
             val raw = result.content.rawValue.orEmpty().trim()
             if (raw.isNotBlank()) {
+                modalInitialName = ""
                 modalInitialUrl = raw
+                modalInitialIntervalMinutes = 0L
                 showUrlModal = true
             }
         }
@@ -238,9 +252,9 @@ fun ProfilesScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             ) {
-                                IconButton(
+                                IosIconTapButton(
                                     onClick = { sortByName = !sortByName },
-                                    modifier = Modifier.size(34.dp),
+                                    size = 34.dp,
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.SwapVert,
@@ -255,9 +269,9 @@ fun ProfilesScreen(
                                         .height(18.dp)
                                         .background(palette.divider),
                                 )
-                                IconButton(
+                                IosIconTapButton(
                                     onClick = { showAddMenu = true },
-                                    modifier = Modifier.size(34.dp),
+                                    size = 34.dp,
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Add,
@@ -267,39 +281,6 @@ fun ProfilesScreen(
                                     )
                                 }
                             }
-                        }
-
-                        DropdownMenu(
-                            expanded = showAddMenu,
-                            onDismissRequest = { showAddMenu = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("粘贴订阅链接") },
-                                leadingIcon = { Icon(Icons.Rounded.ContentPaste, null) },
-                                onClick = {
-                                    showAddMenu = false
-                                    modalInitialUrl = clipboard.getText()?.text?.trim()
-                                        ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-                                        .orEmpty()
-                                    showUrlModal = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("扫描二维码") },
-                                leadingIcon = { Icon(Icons.Rounded.QrCodeScanner, null) },
-                                onClick = {
-                                    showAddMenu = false
-                                    qrScanner.launch(null)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("导入本地 YAML") },
-                                leadingIcon = { Icon(Icons.Rounded.UploadFile, null) },
-                                onClick = {
-                                    showAddMenu = false
-                                    filePicker.launch(arrayOf("*/*"))
-                                },
-                            )
                         }
                     }
                 }
@@ -518,12 +499,14 @@ fun ProfilesScreen(
                                     .size(36.dp)
                                     .clip(RoundedCornerShape(ClashMetrics.RadiusControl))
                                     .background(palette.accent)
-                                    .clickable {
+                                    .iosPressScaleClickable(pressedScale = 0.90f) {
                                         val targetUrl = quickUrl.trim().ifBlank {
                                             clipboard.getText()?.text?.trim().orEmpty()
                                         }
                                         if (targetUrl.isBlank()) {
+                                            modalInitialName = ""
                                             modalInitialUrl = ""
+                                            modalInitialIntervalMinutes = 0L
                                             showUrlModal = true
                                         } else if (quickUrl.isBlank()) {
                                             quickUrl = targetUrl
@@ -554,7 +537,7 @@ fun ProfilesScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { qrScanner.launch(null) }
+                                .iosRowClickable { qrScanner.launch(null) }
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -582,7 +565,7 @@ fun ProfilesScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { filePicker.launch(arrayOf("*/*")) }
+                                .iosRowClickable { filePicker.launch(arrayOf("*/*")) }
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -607,125 +590,142 @@ fun ProfilesScreen(
         }
     }
 
+    // iOS Add Profile Action Sheet (replaces Material DropdownMenu)
+    if (showAddMenu) {
+        IosActionSheet(
+            title = "添加配置",
+            items = listOf(
+                IosActionItem(
+                    title = "粘贴订阅链接",
+                    icon = Icons.Rounded.ContentPaste,
+                    onClick = {
+                        modalInitialName = ""
+                        modalInitialUrl = clipboard.getText()?.text?.trim()
+                            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                            .orEmpty()
+                        modalInitialIntervalMinutes = 0L
+                        showUrlModal = true
+                    },
+                ),
+                IosActionItem(
+                    title = "扫描二维码",
+                    icon = Icons.Rounded.QrCodeScanner,
+                    onClick = { qrScanner.launch(null) },
+                ),
+                IosActionItem(
+                    title = "导入本地 YAML",
+                    icon = Icons.Rounded.UploadFile,
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                ),
+            ),
+            onDismiss = { showAddMenu = false },
+        )
+    }
+
     // Profile Detail Info Modal Sheet (opened by trailing blue (i) icon, matching ClashProfileCentreDetailModal)
     inspectTarget?.let { target ->
-        ModalBottomSheet(
-            onDismissRequest = { inspectTarget = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = palette.canvas,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        IosModalSheet(
+            title = target.name,
+            cancelText = "完成",
+            onDismiss = { inspectTarget = null },
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = target.name,
-                        color = palette.textPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    if (target.total > 0L) {
-                        val used = (target.upload + target.download).coerceAtLeast(0L)
-                        val expireStr = if (target.expire > 0L) " · 到期 ${formatExpireDate(target.expire)}" else ""
-                        Text(
-                            text = "已用 ${TrafficFormat.formatBytes(used)} / ${TrafficFormat.formatBytes(target.total)}$expireStr",
-                            color = palette.textSecondary,
-                            fontSize = 13.sp,
-                        )
-                    } else if (target.source.isNotBlank()) {
-                        Text(
-                            text = target.source,
-                            color = palette.textSecondary,
-                            fontSize = 12.5.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+            if (target.total > 0L) {
+                val used = (target.upload + target.download).coerceAtLeast(0L)
+                val expireStr = if (target.expire > 0L) " · 到期 ${formatExpireDate(target.expire)}" else ""
+                Text(
+                    text = "已用 ${TrafficFormat.formatBytes(used)} / ${TrafficFormat.formatBytes(target.total)}$expireStr",
+                    color = palette.textSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            } else if (target.source.isNotBlank()) {
+                Text(
+                    text = target.source,
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
 
-                ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
-                    if (target.type != Profile.Type.File) {
-                        DetailActionRow(
-                            icon = Icons.Rounded.Refresh,
-                            label = "立即更新订阅",
-                            tint = palette.accent,
-                            onClick = {
-                                inspectTarget = null
-                                onUpdateProfile(target)
-                            },
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = palette.divider)
-                    }
+            ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+                if (target.type != Profile.Type.File) {
                     DetailActionRow(
-                        icon = Icons.Rounded.Edit,
-                        label = "编辑名称、链接与更新周期",
-                        tint = palette.textPrimary,
+                        icon = Icons.Rounded.Refresh,
+                        label = "立即更新订阅",
+                        tint = palette.accent,
                         onClick = {
                             inspectTarget = null
-                            editTarget = target
+                            onUpdateProfile(target)
                         },
                     )
                     HorizontalDivider(modifier = Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = palette.divider)
-                    DetailActionRow(
-                        icon = Icons.Rounded.FolderOpen,
-                        label = "查看配置文件",
-                        tint = palette.textPrimary,
-                        onClick = {
-                            inspectTarget = null
-                            onOpenFiles(target)
-                        },
-                    )
-                    if (target.source.isNotBlank()) {
-                        HorizontalDivider(modifier = Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = palette.divider)
-                        DetailActionRow(
-                            icon = Icons.Rounded.ContentCopy,
-                            label = "复制订阅链接",
-                            tint = palette.textPrimary,
-                            onClick = {
-                                clipboard.setText(AnnotatedString(target.source))
-                                inspectTarget = null
-                            },
-                        )
-                    }
+                }
+                DetailActionRow(
+                    icon = Icons.Rounded.Edit,
+                    label = "编辑名称、链接与更新周期",
+                    tint = palette.textPrimary,
+                    onClick = {
+                        inspectTarget = null
+                        editTarget = target
+                    },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = palette.divider)
+                DetailActionRow(
+                    icon = Icons.Rounded.FolderOpen,
+                    label = "查看配置文件",
+                    tint = palette.textPrimary,
+                    onClick = {
+                        inspectTarget = null
+                        onOpenFiles(target)
+                    },
+                )
+                if (target.source.isNotBlank()) {
                     HorizontalDivider(modifier = Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = palette.divider)
                     DetailActionRow(
                         icon = Icons.Rounded.ContentCopy,
-                        label = "克隆配置",
+                        label = "复制订阅链接",
                         tint = palette.textPrimary,
                         onClick = {
+                            clipboard.setText(AnnotatedString(target.source))
                             inspectTarget = null
-                            onCloneProfile(target)
                         },
                     )
                 }
+                HorizontalDivider(modifier = Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = palette.divider)
+                DetailActionRow(
+                    icon = Icons.Rounded.ContentCopy,
+                    label = "克隆配置",
+                    tint = palette.textPrimary,
+                    onClick = {
+                        inspectTarget = null
+                        onCloneProfile(target)
+                    },
+                )
+            }
 
-                ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
-                    DetailActionRow(
-                        icon = Icons.Rounded.DeleteOutline,
-                        label = "删除配置",
-                        tint = ClashColors.StatusRed,
-                        onClick = {
-                            inspectTarget = null
-                            deleteConfirmTarget = target
-                        },
-                    )
-                }
+            ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+                DetailActionRow(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = "删除配置",
+                    tint = ClashColors.StatusRed,
+                    onClick = {
+                        inspectTarget = null
+                        deleteConfirmTarget = target
+                    },
+                )
             }
         }
     }
 
-    // Add URL Modal Dialog
+    // Add URL Modal Sheet
     if (showUrlModal) {
-        ProfileEditorDialog(
+        ProfileEditorSheet(
             title = "添加订阅配置",
-            initialName = "",
+            initialName = modalInitialName,
             initialUrl = modalInitialUrl,
-            initialIntervalMinutes = 0L,
+            initialIntervalMinutes = modalInitialIntervalMinutes,
             isUrlEditable = true,
             onDismiss = { showUrlModal = false },
             onConfirm = { name, url, interval ->
@@ -735,9 +735,9 @@ fun ProfilesScreen(
         )
     }
 
-    // Edit Profile Dialog
+    // Edit Profile Modal Sheet (iOS grouped borderless form + top 取消/完成)
     editTarget?.let { target ->
-        ProfileEditorDialog(
+        ProfileEditorSheet(
             title = "编辑配置",
             initialName = target.name,
             initialUrl = target.source,
@@ -751,26 +751,17 @@ fun ProfilesScreen(
         )
     }
 
-    // Delete confirmation
+    // iOS Delete confirmation alert
     deleteConfirmTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteConfirmTarget = null },
-            title = { Text("删除配置") },
-            text = { Text("确定删除「${target.name}」吗？此操作无法撤销。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        deleteConfirmTarget = null
-                        onDeleteProfile(target)
-                    },
-                ) {
-                    Text("删除", color = ClashColors.StatusRed, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteConfirmTarget = null }) {
-                    Text("取消")
-                }
+        IosAlertDialog(
+            title = "删除配置",
+            message = "确定删除「${target.name}」吗？此操作无法撤销。",
+            confirmText = "删除",
+            isDestructive = true,
+            onDismiss = { deleteConfirmTarget = null },
+            onConfirm = {
+                deleteConfirmTarget = null
+                onDeleteProfile(target)
             },
         )
     }
@@ -797,7 +788,7 @@ private fun ProfileCenterRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onSelect)
+            .iosRowClickable(onClick = onSelect)
             .padding(start = 16.dp, end = 8.dp, top = 13.dp, bottom = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -923,9 +914,9 @@ private fun ProfileCenterRow(
         }
 
         // 44x44pt trailing blue (i) button (ClashProfilesView.swift:1814-1832)
-        IconButton(
+        IosIconTapButton(
             onClick = onInspect,
-            modifier = Modifier.size(ClashMetrics.MinimumHitTarget),
+            size = ClashMetrics.MinimumHitTarget,
         ) {
             Icon(
                 imageVector = Icons.Outlined.Info,
@@ -947,7 +938,7 @@ private fun DetailActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .iosRowClickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -966,8 +957,13 @@ private fun DetailActionRow(
     }
 }
 
+/**
+ * iOS-style grouped Form Sheet for editing or creating a profile:
+ * - Top bar: 取消 | Title | 完成
+ * - Inset-grouped card with borderless inputs (zero Material OutlinedTextField / AlertDialog)
+ */
 @Composable
-private fun ProfileEditorDialog(
+private fun ProfileEditorSheet(
     title: String,
     initialName: String,
     initialUrl: String,
@@ -982,55 +978,63 @@ private fun ProfileEditorDialog(
     var intervalText by remember {
         mutableStateOf(if (initialIntervalMinutes > 0L) initialIntervalMinutes.toString() else "")
     }
+    val canSave = !isUrlEditable || url.trim().isNotEmpty() || name.trim().isNotEmpty()
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("配置名称") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+    IosModalSheet(
+        title = title,
+        cancelText = "取消",
+        confirmText = "完成",
+        confirmEnabled = canSave,
+        onDismiss = onDismiss,
+        onConfirm = {
+            val interval = intervalText.toLongOrNull() ?: 0L
+            onConfirm(name.trim(), url.trim(), interval)
+        },
+    ) {
+        ClashGroupedSection(title = "基本信息") {
+            IosInlineFieldRow(
+                label = "名称",
+                value = name,
+                onValueChange = { name = it },
+                placeholder = if (initialName.isEmpty() && isUrlEditable) "留空自动识别订阅名" else "配置名称",
+            )
+            if (isUrlEditable) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    thickness = 0.5.dp,
+                    color = palette.divider,
                 )
-                if (isUrlEditable) {
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        label = { Text("订阅链接 (HTTP/HTTPS)") },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = intervalText,
-                        onValueChange = { intervalText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("自动更新间隔（分钟，0 表示手动）") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                IosBorderlessTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = "订阅链接",
+                    placeholder = "https://example.com/config.yaml",
+                    singleLine = false,
+                    minLines = 2,
+                    maxLines = 4,
+                    monospace = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    showClearButton = true,
+                )
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val interval = intervalText.toLongOrNull() ?: 0L
-                    onConfirm(name, url, interval)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+        }
+
+        if (isUrlEditable) {
+            ClashGroupedSection(
+                title = "自动更新",
+                footer = "填写自动更新间隔（分钟），填 0 或留空表示仅手动更新。",
             ) {
-                Text("保存", color = Color.White)
+                IosInlineFieldRow(
+                    label = "更新间隔（分钟）",
+                    value = intervalText,
+                    onValueChange = { intervalText = it.filter(Char::isDigit).take(6) },
+                    placeholder = "0（手动）",
+                    monospace = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        },
-    )
+        }
+    }
 }
 
 private enum class ExpireUrgency { Normal, Soon, Expired }

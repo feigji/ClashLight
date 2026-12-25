@@ -4,55 +4,43 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import com.github.kr328.clash.common.constants.Intents
-import com.github.kr328.clash.common.util.intent
-import com.github.kr328.clash.common.util.setUUID
-import com.github.kr328.clash.design.MainDesign
-import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.design.R
 import com.github.kr328.clash.remote.StatusClient
-import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
-import com.github.kr328.clash.util.withProfile
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.launch
-import java.util.*
-import com.github.kr328.clash.design.R
 
-class ExternalControlActivity : Activity(), CoroutineScope by MainScope() {
+class ExternalControlActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
 
-        when(intent.action) {
+        when (intent.action) {
             Intent.ACTION_VIEW -> {
                 val uri = intent.data ?: return finish()
-                val url = uri.getQueryParameter("url") ?: return finish()
+                val url = uri.getQueryParameter("url")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return finish()
 
-                launch {
-                    val uuid = withProfile {
-                        val type = when (uri.getQueryParameter("type")?.lowercase(Locale.getDefault())) {
-                            "url" -> Profile.Type.Url
-                            "file" -> Profile.Type.File
-                            else -> Profile.Type.Url
-                        }
-                        val name = uri.getQueryParameter("name") ?: getString(R.string.new_profile)
+                // Preserve empty name when omitted so Compose Configuration Center triggers
+                // HTTP header auto-naming (profile-title / content-disposition) and marks autoNamed.
+                val name = uri.getQueryParameter("name")?.trim().orEmpty()
+                val parsedInterval = uri.getQueryParameter("update-interval")?.toLongOrNull() ?: 0L
+                val intervalMinutes = if (parsedInterval > 0L) parsedInterval.coerceAtLeast(15L) else 0L
 
-                        val parsedInterval = uri.getQueryParameter("update-interval")?.toLongOrNull() ?: 0L
-                        val updateInterval = if (parsedInterval > 0) parsedInterval.coerceAtLeast(15L) else 0L
-                        val intervalMs = java.util.concurrent.TimeUnit.MINUTES.toMillis(updateInterval)
-
-                        create(type, name).also {
-                            patch(it, name, url, intervalMs, null)
-                        }
-                    }
-                    startActivity(PropertiesActivity::class.intent.setUUID(uuid))
-                    finish()
+                val target = Intent(this, MainActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    )
+                    putExtra(Intents.EXTRA_OPEN_PROFILES, true)
+                    putExtra(Intents.EXTRA_IMPORT_URL, url)
+                    putExtra(Intents.EXTRA_IMPORT_NAME, name)
+                    putExtra(Intents.EXTRA_IMPORT_INTERVAL_MINUTES, intervalMinutes)
                 }
-                return
+                startActivity(target)
+                return finish()
             }
 
             Intents.ACTION_TOGGLE_CLASH -> {
@@ -62,7 +50,7 @@ class ExternalControlActivity : Activity(), CoroutineScope by MainScope() {
                     startClash()
                 }
             }
-            
+
             Intents.ACTION_START_CLASH -> {
                 if (isClashRunning()) {
                     Toast.makeText(this, R.string.external_control_started, Toast.LENGTH_LONG).show()
@@ -70,7 +58,7 @@ class ExternalControlActivity : Activity(), CoroutineScope by MainScope() {
                     startClash()
                 }
             }
-            
+
             Intents.ACTION_STOP_CLASH -> {
                 stopClash()
             }

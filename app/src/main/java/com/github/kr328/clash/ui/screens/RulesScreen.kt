@@ -2,7 +2,6 @@ package com.github.kr328.clash.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +57,8 @@ import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosBounceLazyColumn
 import com.github.kr328.clash.ui.components.IosCircleIconButton
 import com.github.kr328.clash.ui.components.LatencySpinningArc
+import com.github.kr328.clash.ui.components.iosPressScaleClickable
+import com.github.kr328.clash.ui.components.iosRowClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
@@ -400,7 +401,7 @@ fun RulesScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clickable { selectedBucket = targetName }
+                                                .iosRowClickable { selectedBucket = targetName }
                                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
@@ -615,7 +616,7 @@ fun RulesScreen(
                                 modifier = Modifier
                                     .size(18.dp)
                                     .clip(CircleShape)
-                                    .clickable { searchQuery = "" },
+                                    .iosPressScaleClickable(pressedScale = 0.85f) { searchQuery = "" },
                             )
                         }
                     }

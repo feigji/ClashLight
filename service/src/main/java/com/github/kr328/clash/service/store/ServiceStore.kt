@@ -61,8 +61,13 @@ class ServiceStore(context: Context) {
         defaultValue = "mips"
     )
 
-    var dynamicNotification by store.boolean(
-        key = "dynamic_notification",
-        defaultValue = false
+    var userNamedProfiles by store.stringSet(
+        key = "user_named_profiles",
+        defaultValue = emptySet()
+    )
+
+    var autoNamedProfiles by store.stringSet(
+        key = "auto_named_profiles",
+        defaultValue = emptySet()
     )
 }

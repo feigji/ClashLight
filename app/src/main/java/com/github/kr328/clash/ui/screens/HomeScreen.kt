@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,11 +22,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,21 +45,23 @@ import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Rule
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -70,17 +73,24 @@ import androidx.compose.ui.unit.sp
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.IosBounceColumn
+import com.github.kr328.clash.ui.components.IosIconTapButton
 import com.github.kr328.clash.ui.components.IosMotion
 import com.github.kr328.clash.ui.components.LatencySpinningArc
 import com.github.kr328.clash.ui.components.TrafficSparkline
+import com.github.kr328.clash.ui.components.iosPressScaleClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
 import com.github.kr328.clash.ui.state.EgressIpState
+import com.github.kr328.clash.ui.state.LiveTrafficState
+import com.github.kr328.clash.ui.state.SpeedUnit
 import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /**
  * Exact replica of iOS ClashHomeView (ClashClientUI/Features/Home/ClashHomeView.swift):
@@ -93,6 +103,7 @@ import com.github.kr328.clash.ui.theme.LocalClashPalette
 @Composable
 fun HomeScreen(
     state: ClashUiState,
+    trafficState: StateFlow<LiveTrafficState>,
     onToggleClash: () -> Unit,
     onSelectMode: (TunnelState.Mode) -> Unit,
     onOpenProfileCenter: () -> Unit,
@@ -103,9 +114,18 @@ fun HomeScreen(
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
+    val scrollState = rememberScrollState()
+    val isScrolling: () -> Boolean = remember(scrollState) { { scrollState.isScrollInProgress } }
 
     LaunchedEffect(Unit) {
         onRefreshLanIp()
+    }
+
+    val proxyPreviewNames = remember(state.proxyGroupNames, state.proxyGroups) {
+        state.proxyGroupNames.take(3).map { name ->
+            val now = state.proxyGroups[name]?.now?.takeIf { it.isNotBlank() }
+            if (now != null && name != now) "$name · $now" else name
+        }.joinToString(" · ")
     }
 
     Column(
@@ -151,14 +171,24 @@ fun HomeScreen(
                     // On iPad/Regular, connection status stays pinned in header (ClashHomeView.swift:312-322)
                     if (layout.isTabletLandscape) {
                         Spacer(modifier = Modifier.height(ClashMetrics.SpacingRow))
-                        ConnectionStatusLine(state = state)
+                        ConnectionStatusLine(
+                            isRunning = state.isRunning,
+                            activeProfileName = state.activeProfile?.name,
+                            primaryNodeName = state.primaryNodeName,
+                            primaryNodeDelay = state.primaryNodeDelay,
+                            trafficState = trafficState,
+                            isScrolling = isScrolling,
+                        )
                     }
                 }
             }
         }
 
         // Scrollable single-column card stack with iOS rubber-band bounce
-        IosBounceColumn(modifier = Modifier.weight(1f)) {
+        IosBounceColumn(
+            modifier = Modifier.weight(1f),
+            scrollState = scrollState,
+        ) {
             ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
                 Column(
                     modifier = Modifier
@@ -168,7 +198,14 @@ fun HomeScreen(
                     if (!layout.isTabletLandscape) {
                         // Phone compact: generous breathing space then scrolling status line (1000005941_0_rrd5.png)
                         Spacer(modifier = Modifier.height(14.dp))
-                        ConnectionStatusLine(state = state)
+                        ConnectionStatusLine(
+                            isRunning = state.isRunning,
+                            activeProfileName = state.activeProfile?.name,
+                            primaryNodeName = state.primaryNodeName,
+                            primaryNodeDelay = state.primaryNodeDelay,
+                            trafficState = trafficState,
+                            isScrolling = isScrolling,
+                        )
                         Spacer(modifier = Modifier.height(ClashMetrics.SpacingStandard))
                     } else {
                         Spacer(modifier = Modifier.height(layout.homeContentTopInset))
@@ -187,19 +224,27 @@ fun HomeScreen(
                         // ClashHomeCatalog.swift:83-89: Direct mode hides Proxies & Rules; Global hides Rules
                         if (state.outboundMode != TunnelState.Mode.Direct) {
                             ProxiesSummaryCard(
-                                state = state,
+                                totalUniqueProxies = state.totalUniqueProxies,
+                                groupCount = state.proxyGroupNames.size,
+                                previewNames = proxyPreviewNames,
                                 onClick = onOpenProxies,
                             )
                         }
 
                         if (state.outboundMode == TunnelState.Mode.Rule) {
                             RulesSummaryCard(
-                                state = state,
+                                schemeName = state.rulesSummary.schemeName,
+                                ruleCount = state.rulesSummary.rules.size,
+                                ruleProviderCount = state.rulesSummary.ruleProviderCount,
                                 onClick = onOpenRules,
                             )
                         }
 
-                        TrafficCard(state = state)
+                        TrafficCard(
+                            trafficState = trafficState,
+                            speedUnit = state.speedUnit,
+                            isScrolling = isScrolling,
+                        )
 
                         ExternalIpCard(
                             isRunning = state.isRunning,
@@ -219,6 +264,46 @@ fun HomeScreen(
             }
         }
     }
+}
+
+/**
+ * Collects [LiveTrafficState] while pausing UI emissions during active scroll/fling so scrolling
+ * incurs zero recompositions; flushes the latest sample immediately once scroll settles.
+ */
+@Composable
+private fun rememberScrollThrottledTraffic(
+    trafficState: StateFlow<LiveTrafficState>,
+    isScrolling: () -> Boolean,
+): State<LiveTrafficState> {
+    val uiState = remember(trafficState) { mutableStateOf(trafficState.value) }
+    LaunchedEffect(trafficState, isScrolling) {
+        var latest = trafficState.value
+        var pending = false
+
+        launch {
+            trafficState.collect { value ->
+                latest = value
+                if (isScrolling()) {
+                    pending = true
+                } else {
+                    pending = false
+                    uiState.value = value
+                }
+            }
+        }
+
+        launch {
+            snapshotFlow { isScrolling() }
+                .distinctUntilChanged()
+                .collect { scrolling ->
+                    if (!scrolling && pending) {
+                        pending = false
+                        uiState.value = latest
+                    }
+                }
+        }
+    }
+    return uiState
 }
 
 /**
@@ -305,15 +390,15 @@ private fun PrimaryToggleButton(
             .width(104.dp)
             .height(ClashMetrics.MinimumHitTarget)
             .clip(CircleShape)
-            .clickable(enabled = !isTransitioning, onClick = onClick),
+            .iosPressScaleClickable(enabled = !isTransitioning, pressedScale = 0.95f, onClick = onClick),
         shape = CircleShape,
         color = containerColor,
         shadowElevation = 0.dp,
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (isTransitioning) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
+                LatencySpinningArc(
+                    size = 18.dp,
                     color = palette.textSecondary,
                     strokeWidth = 2.dp,
                 )
@@ -333,25 +418,34 @@ private fun PrimaryToggleButton(
 /**
  * Matches iOS ClashHomeConnectionStatus (ClashHomeView.swift:447-482, 1203-1244):
  * .subheadline (15sp), .secondary, monospaced digits, " · " separator.
+ * Isolated from parent HomeScreen so 1s elapsed ticks only recompose this single Text.
  */
 @Composable
-private fun ConnectionStatusLine(state: ClashUiState) {
+private fun ConnectionStatusLine(
+    isRunning: Boolean,
+    activeProfileName: String?,
+    primaryNodeName: String?,
+    primaryNodeDelay: Int?,
+    trafficState: StateFlow<LiveTrafficState>,
+    isScrolling: () -> Boolean,
+) {
     val palette = LocalClashPalette.current
+    val traffic by rememberScrollThrottledTraffic(trafficState, isScrolling)
     val statusText = remember(
-        state.isRunning,
-        state.activeProfile,
-        state.primaryNodeName,
-        state.primaryNodeDelay,
-        state.elapsedText,
+        isRunning,
+        activeProfileName,
+        primaryNodeName,
+        primaryNodeDelay,
+        traffic.elapsedText,
     ) {
-        if (!state.isRunning) {
-            if (state.activeProfile == null) "未选择配置" else "未连接"
+        if (!isRunning) {
+            if (activeProfileName == null) "未选择配置" else "未连接"
         } else {
             buildList {
-                state.activeProfile?.name?.takeIf { it.isNotBlank() }?.let { add(it) }
-                state.primaryNodeName?.takeIf { it.isNotBlank() }?.let { add(it) }
-                state.primaryNodeDelay?.let { add("$it ms") }
-                add(state.elapsedText)
+                activeProfileName?.takeIf { it.isNotBlank() }?.let { add(it) }
+                primaryNodeName?.takeIf { it.isNotBlank() }?.let { add(it) }
+                primaryNodeDelay?.let { add("$it ms") }
+                add(traffic.elapsedText)
             }.joinToString(" · ")
         }
     }
@@ -372,6 +466,7 @@ private fun HomeCardHeader(
     icon: ImageVector,
     title: String,
     tint: Color = LocalClashPalette.current.textPrimary,
+    animateIcon: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -383,16 +478,25 @@ private fun HomeCardHeader(
             modifier = Modifier.width(26.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
-            AnimatedContent(
-                targetState = icon,
-                transitionSpec = {
-                    fadeIn(IosMotion.symbolCrossfadeTween()) togetherWith
-                        fadeOut(IosMotion.symbolCrossfadeTween())
-                },
-                label = "cardHeaderIcon",
-            ) { currentIcon ->
+            if (animateIcon) {
+                AnimatedContent(
+                    targetState = icon,
+                    transitionSpec = {
+                        fadeIn(IosMotion.symbolCrossfadeTween()) togetherWith
+                            fadeOut(IosMotion.symbolCrossfadeTween())
+                    },
+                    label = "cardHeaderIcon",
+                ) { currentIcon ->
+                    Icon(
+                        imageVector = currentIcon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else {
                 Icon(
-                    imageVector = currentIcon,
+                    imageVector = icon,
                     contentDescription = null,
                     tint = tint,
                     modifier = Modifier.size(20.dp),
@@ -458,8 +562,8 @@ private fun OutboundModeCard(
     val targetHeightPx = remember(selectedIndex, layoutTick) {
         measuredRowHeights[selectedIndex].takeIf { it > 0 } ?: rowHeights
     }
-    val bandOffset by animateDpAsState(
-        targetValue = with(density) { targetOffsetPx.toDp() },
+    val bandOffsetPx = animateFloatAsState(
+        targetValue = targetOffsetPx.toFloat(),
         animationSpec = IosMotion.outboundBandSpring(),
         label = "modeBandOffset",
     )
@@ -476,17 +580,18 @@ private fun OutboundModeCard(
                     icon = modeIcon,
                     title = "出站模式",
                     tint = palette.accent,
+                    animateIcon = true,
                 )
             }
             Spacer(modifier = Modifier.height(ClashMetrics.SpacingStandard))
 
             Box(modifier = Modifier.fillMaxWidth()) {
-                // Full-bleed sliding selection band (matchedGeometryEffect replica)
+                // Full-bleed sliding selection band via GPU translationY (zero relayout)
                 if (targetHeightPx > 0) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .offset(y = bandOffset)
+                            .graphicsLayer { translationY = bandOffsetPx.value }
                             .height(bandHeight)
                             .background(palette.modeBand),
                     )
@@ -570,17 +675,12 @@ private fun OutboundModeCard(
  */
 @Composable
 private fun ProxiesSummaryCard(
-    state: ClashUiState,
+    totalUniqueProxies: Int,
+    groupCount: Int,
+    previewNames: String,
     onClick: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
-    val previewNames = remember(state.proxyGroupNames, state.proxyGroups) {
-        val list = state.proxyGroupNames.take(3).map { name ->
-            val now = state.proxyGroups[name]?.now?.takeIf { it.isNotBlank() }
-            if (now != null && name != now) "$name · $now" else name
-        }
-        list.joinToString(" · ")
-    }
 
     ClashCard(
         cornerRadius = ClashMetrics.RadiusHomeCard,
@@ -611,7 +711,7 @@ private fun ProxiesSummaryCard(
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
-                        text = state.totalUniqueProxies.toString(),
+                        text = totalUniqueProxies.toString(),
                         color = palette.textPrimary,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
@@ -624,7 +724,7 @@ private fun ProxiesSummaryCard(
                     )
                 }
                 Text(
-                    text = "${state.proxyGroupNames.size} 分组",
+                    text = "$groupCount 分组",
                     color = palette.textSecondary,
                     fontSize = 12.5.sp,
                     modifier = Modifier.padding(bottom = 2.dp),
@@ -648,13 +748,13 @@ private fun ProxiesSummaryCard(
  */
 @Composable
 private fun RulesSummaryCard(
-    state: ClashUiState,
+    schemeName: String,
+    ruleCount: Int,
+    ruleProviderCount: Int,
     onClick: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
-    val summary = state.rulesSummary
-    val ruleCount = summary.rules.size
-    val subtitle = "规则方案 $ruleCount 条 · 规则集 ${summary.ruleProviderCount} 组 · $ruleCount 条规则"
+    val subtitle = "规则方案 $ruleCount 条 · 规则集 $ruleProviderCount 组 · $ruleCount 条规则"
 
     ClashCard(
         cornerRadius = ClashMetrics.RadiusHomeCard,
@@ -677,7 +777,7 @@ private fun RulesSummaryCard(
                 },
             )
             Text(
-                text = summary.schemeName,
+                text = schemeName,
                 color = palette.textPrimary,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
@@ -698,10 +798,15 @@ private fun RulesSummaryCard(
 /**
  * Matches iOS ClashHomeTrafficCard (ClashHomeView.swift:1395-1677):
  * Padding 16pt, spacing 16pt, Upload (.green) / Download (.blue), 34pt sparkline.
+ * Isolated collector: 1s traffic ticks recompose ONLY this card, and pause during active scroll.
  */
 @Composable
-private fun TrafficCard(state: ClashUiState) {
-    val palette = LocalClashPalette.current
+private fun TrafficCard(
+    trafficState: StateFlow<LiveTrafficState>,
+    speedUnit: SpeedUnit,
+    isScrolling: () -> Boolean,
+) {
+    val traffic by rememberScrollThrottledTraffic(trafficState, isScrolling)
 
     ClashCard(cornerRadius = ClashMetrics.RadiusHomeCard) {
         Column(
@@ -720,22 +825,22 @@ private fun TrafficCard(state: ClashUiState) {
                     icon = Icons.Rounded.ArrowUpward,
                     iconTint = ClashColors.StatusGreen,
                     label = "上传",
-                    speed = TrafficFormat.formatSpeed(state.uploadSpeedBytes, state.speedUnit),
-                    total = "${TrafficFormat.formatBytes(state.uploadTotalBytes)} 累计",
+                    speed = TrafficFormat.formatSpeed(traffic.uploadSpeedBytes, speedUnit),
+                    total = "${TrafficFormat.formatBytes(traffic.uploadTotalBytes)} 累计",
                     modifier = Modifier.weight(1f),
                 )
                 TrafficMetricColumn(
                     icon = Icons.Rounded.ArrowDownward,
                     iconTint = ClashColors.StatusBlue,
                     label = "下载",
-                    speed = TrafficFormat.formatSpeed(state.downloadSpeedBytes, state.speedUnit),
-                    total = "${TrafficFormat.formatBytes(state.downloadTotalBytes)} 累计",
+                    speed = TrafficFormat.formatSpeed(traffic.downloadSpeedBytes, speedUnit),
+                    total = "${TrafficFormat.formatBytes(traffic.downloadTotalBytes)} 累计",
                     modifier = Modifier.weight(1f),
                 )
             }
             TrafficSparkline(
-                uploadSamples = state.uploadHistory,
-                downloadSamples = state.downloadHistory,
+                uploadSamples = traffic.uploadHistory,
+                downloadSamples = traffic.downloadHistory,
             )
         }
     }
@@ -832,10 +937,10 @@ private fun ExternalIpCard(
                                 LatencySpinningArc(size = 16.dp, color = palette.accent)
                             }
                         } else {
-                            IconButton(
+                            IosIconTapButton(
                                 onClick = onRefresh,
                                 enabled = isRunning,
-                                modifier = Modifier.size(32.dp),
+                                size = 32.dp,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
@@ -898,9 +1003,9 @@ private fun LanIpCard(
                                 modifier = Modifier.padding(end = 6.dp),
                             )
                         }
-                        IconButton(
+                        IosIconTapButton(
                             onClick = onRefresh,
-                            modifier = Modifier.size(32.dp),
+                            size = 32.dp,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,

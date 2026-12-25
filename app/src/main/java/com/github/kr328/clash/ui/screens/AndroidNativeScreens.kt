@@ -1,5 +1,6 @@
 package com.github.kr328.clash.ui.screens
 
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -11,7 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,26 +36,24 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,9 +71,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.kr328.clash.common.util.grantPermissions
 import com.github.kr328.clash.core.model.ConfigurationOverride
 import com.github.kr328.clash.core.model.LogMessage
+import com.github.kr328.clash.design.model.File as ProfileDocFile
+import com.github.kr328.clash.remote.FilesClient
 import com.github.kr328.clash.service.model.AccessControlMode
+import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.ClashGroupedRow
@@ -83,16 +85,26 @@ import com.github.kr328.clash.ui.components.ClashGroupedSection
 import com.github.kr328.clash.ui.components.ClashRowDivider
 import com.github.kr328.clash.ui.components.ClashSegmentedControl
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.components.IosActionItem
+import com.github.kr328.clash.ui.components.IosActionSheet
+import com.github.kr328.clash.ui.components.IosAlertDialog
+import com.github.kr328.clash.ui.components.IosBorderlessTextField
 import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosBounceLazyColumn
+import com.github.kr328.clash.ui.components.IosPrimaryButton
+import com.github.kr328.clash.ui.components.IosSwitch
 import com.github.kr328.clash.ui.components.LatencySpinningArc
+import com.github.kr328.clash.ui.components.iosPressScaleClickable
+import com.github.kr328.clash.ui.components.iosRowClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
+import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class InstalledAppEntry(
@@ -213,7 +225,7 @@ fun AccessControlScreen(
                                         modifier = Modifier
                                             .size(18.dp)
                                             .clip(CircleShape)
-                                            .clickable { searchQuery = "" },
+                                            .iosPressScaleClickable(pressedScale = 0.85f) { searchQuery = "" },
                                     )
                                 }
                             }
@@ -228,13 +240,9 @@ fun AccessControlScreen(
                                     fontSize = 13.5.sp,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Switch(
+                                IosSwitch(
                                     checked = showSystemApps,
                                     onCheckedChange = { showSystemApps = it },
-                                    colors = SwitchDefaults.colors(
-                                        checkedTrackColor = palette.accent,
-                                        checkedThumbColor = Color.White,
-                                    ),
                                 )
                             }
                         }
@@ -289,7 +297,7 @@ fun AccessControlScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
+                                        .iosRowClickable {
                                             val next = if (checked) selectedPackages - entry.packageName else selectedPackages + entry.packageName
                                             selectedPackages = next
                                             serviceStore.accessControlPackages = next
@@ -333,17 +341,13 @@ fun AccessControlScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Switch(
+                                    IosSwitch(
                                         checked = checked,
                                         onCheckedChange = { isChecked ->
                                             val next = if (isChecked) selectedPackages + entry.packageName else selectedPackages - entry.packageName
                                             selectedPackages = next
                                             serviceStore.accessControlPackages = next
                                         },
-                                        colors = SwitchDefaults.colors(
-                                            checkedTrackColor = palette.accent,
-                                            checkedThumbColor = Color.White,
-                                        ),
                                     )
                                 }
                                 if (idx < visibleApps.lastIndex) {
@@ -453,29 +457,33 @@ fun DnsSettingsScreen(
                             title = "上游服务器 (Nameserver)",
                             footer = "每行一个地址，留空则沿用配置文件。",
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                OutlinedTextField(
-                                    value = nameserversText,
-                                    onValueChange = { nameserversText = it },
-                                    label = { Text("Nameserver（例如 https://dns.alidns.com/dns-query）") },
-                                    minLines = 2,
-                                    maxLines = 5,
-                                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                OutlinedTextField(
-                                    value = fallbackText,
-                                    onValueChange = { fallbackText = it },
-                                    label = { Text("Fallback（可选，每行一个）") },
-                                    minLines = 2,
-                                    maxLines = 4,
-                                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+                            IosBorderlessTextField(
+                                value = nameserversText,
+                                onValueChange = { nameserversText = it },
+                                label = "Nameserver",
+                                placeholder = "https://dns.alidns.com/dns-query",
+                                singleLine = false,
+                                minLines = 2,
+                                maxLines = 5,
+                                monospace = true,
+                                showClearButton = false,
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                thickness = 0.5.dp,
+                                color = palette.divider,
+                            )
+                            IosBorderlessTextField(
+                                value = fallbackText,
+                                onValueChange = { fallbackText = it },
+                                label = "Fallback（可选，每行一个）",
+                                placeholder = "https://1.1.1.1/dns-query",
+                                singleLine = false,
+                                minLines = 2,
+                                maxLines = 4,
+                                monospace = true,
+                                showClearButton = false,
+                            )
                         }
 
                         ClashGroupedSection(title = "高级选项") {
@@ -509,7 +517,8 @@ fun DnsSettingsScreen(
                         }
                     }
 
-                    Button(
+                    IosPrimaryButton(
+                        text = "保存 DNS 设置",
                         onClick = {
                             val nsList = nameserversText.lines().map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }
                             val fbList = fallbackText.lines().map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }
@@ -530,14 +539,7 @@ fun DnsSettingsScreen(
                                 }
                             }, "DNS 覆写设置已保存")
                         },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Text("保存 DNS 设置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    )
 
                     ClashGroupedSection(
                         title = "诊断",
@@ -647,80 +649,45 @@ fun OverrideSettingsScreen(
                     }
 
                     ClashGroupedSection(title = "日志与进程匹配") {
-                        Box {
-                            ClashGroupedRow(
-                                title = "日志级别",
-                                trailingText = logLevel.name,
-                                onClick = { showLogLevelMenu = true },
-                            )
-                            DropdownMenu(
-                                expanded = showLogLevelMenu,
-                                onDismissRequest = { showLogLevelMenu = false },
-                            ) {
-                                listOf(
-                                    LogMessage.Level.Silent,
-                                    LogMessage.Level.Error,
-                                    LogMessage.Level.Warning,
-                                    LogMessage.Level.Info,
-                                    LogMessage.Level.Debug,
-                                ).forEach { lv ->
-                                    DropdownMenuItem(
-                                        text = { Text(lv.name) },
-                                        onClick = {
-                                            logLevel = lv
-                                            showLogLevelMenu = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
+                        ClashGroupedRow(
+                            title = "日志级别",
+                            trailingText = logLevel.name,
+                            onClick = { showLogLevelMenu = true },
+                        )
                         ClashRowDivider(startIndent = 16.dp)
-                        Box {
-                            ClashGroupedRow(
-                                title = "进程匹配模式",
-                                trailingText = findProcessMode.name,
-                                onClick = { showProcessMenu = true },
-                            )
-                            DropdownMenu(
-                                expanded = showProcessMenu,
-                                onDismissRequest = { showProcessMenu = false },
-                            ) {
-                                ConfigurationOverride.FindProcessMode.entries.forEach { mode ->
-                                    DropdownMenuItem(
-                                        text = { Text(mode.name) },
-                                        onClick = {
-                                            findProcessMode = mode
-                                            showProcessMenu = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
+                        ClashGroupedRow(
+                            title = "进程匹配模式",
+                            trailingText = findProcessMode.name,
+                            onClick = { showProcessMenu = true },
+                        )
                     }
 
                     ClashGroupedSection(title = "外部控制接口 (External Controller)") {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            OutlinedTextField(
-                                value = externalController,
-                                onValueChange = { externalController = it },
-                                label = { Text("监听地址（例如 127.0.0.1:9090，留空关闭）") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = secret,
-                                onValueChange = { secret = it },
-                                label = { Text("访问密钥 (Secret，可选)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                        IosBorderlessTextField(
+                            value = externalController,
+                            onValueChange = { externalController = it },
+                            label = "监听地址（留空关闭）",
+                            placeholder = "127.0.0.1:9090",
+                            singleLine = true,
+                            monospace = true,
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            thickness = 0.5.dp,
+                            color = palette.divider,
+                        )
+                        IosBorderlessTextField(
+                            value = secret,
+                            onValueChange = { secret = it },
+                            label = "访问密钥 (Secret，可选)",
+                            placeholder = "未设置",
+                            singleLine = true,
+                            monospace = true,
+                        )
                     }
 
-                    Button(
+                    IosPrimaryButton(
+                        text = "保存配置覆写",
                         onClick = {
                             onSaveOverride({ target ->
                                 target.ipv6 = ipv6
@@ -734,14 +701,7 @@ fun OverrideSettingsScreen(
                                 target.secret = secret.trim().ifBlank { null }
                             }, "配置覆写已保存")
                         },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Text("保存配置覆写", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    )
 
                     ClashGroupedSection(title = "重置") {
                         ClashGroupedRow(
@@ -760,21 +720,50 @@ fun OverrideSettingsScreen(
         }
     }
 
-    if (showResetConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirm = false },
-            title = { Text("清空配置覆写") },
-            text = { Text("确定清除全部已保存的覆写参数吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showResetConfirm = false
-                        onClearOverride()
-                    },
-                ) { Text("清空", color = ClashColors.StatusRed) }
+    if (showLogLevelMenu) {
+        IosActionSheet(
+            title = "日志级别",
+            items = listOf(
+                LogMessage.Level.Silent,
+                LogMessage.Level.Error,
+                LogMessage.Level.Warning,
+                LogMessage.Level.Info,
+                LogMessage.Level.Debug,
+            ).map { lv ->
+                IosActionItem(
+                    title = lv.name,
+                    selected = logLevel == lv,
+                    onClick = { logLevel = lv },
+                )
             },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+            onDismiss = { showLogLevelMenu = false },
+        )
+    }
+
+    if (showProcessMenu) {
+        IosActionSheet(
+            title = "进程匹配模式",
+            items = ConfigurationOverride.FindProcessMode.entries.map { mode ->
+                IosActionItem(
+                    title = mode.name,
+                    selected = findProcessMode == mode,
+                    onClick = { findProcessMode = mode },
+                )
+            },
+            onDismiss = { showProcessMenu = false },
+        )
+    }
+
+    if (showResetConfirm) {
+        IosAlertDialog(
+            title = "清空配置覆写",
+            message = "确定清除全部已保存的覆写参数吗？",
+            confirmText = "清空",
+            isDestructive = true,
+            onDismiss = { showResetConfirm = false },
+            onConfirm = {
+                showResetConfirm = false
+                onClearOverride()
             },
         )
     }
@@ -864,7 +853,7 @@ private fun IosToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .iosRowClickable { onCheckedChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -876,13 +865,235 @@ private fun IosToggleRow(
             }
         }
         Spacer(modifier = Modifier.width(12.dp))
-        Switch(
+        IosSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = palette.accent,
-                checkedThumbColor = Color.White,
-            ),
+        )
+    }
+}
+
+/**
+ * Pure Compose iOS-style Profile Files browser (replaces legacy Material FilesActivity).
+ */
+@Composable
+fun ProfileFilesScreen(
+    profile: Profile?,
+    onBack: () -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val client = remember(context) { FilesClient(context) }
+
+    val rootId = profile?.uuid?.toString().orEmpty()
+    val isEditable = profile != null && profile.type != Profile.Type.Url
+    var pathStack by remember(rootId) { mutableStateOf(listOf(rootId)) }
+    var files by remember(rootId) { mutableStateOf<List<ProfileDocFile>>(emptyList()) }
+    var isLoading by remember(rootId) { mutableStateOf(true) }
+    var selectedFile by remember { mutableStateOf<ProfileDocFile?>(null) }
+    var pendingExportDocId by remember { mutableStateOf<String?>(null) }
+    var pendingReplaceDocId by remember { mutableStateOf<String?>(null) }
+    var deleteFileTarget by remember { mutableStateOf<ProfileDocFile?>(null) }
+
+    val currentDocId = pathStack.lastOrNull().orEmpty()
+
+    suspend fun reload() {
+        if (currentDocId.isBlank()) {
+            files = emptyList()
+            isLoading = false
+            return
+        }
+        isLoading = true
+        files = runCatching { client.list(currentDocId) }.getOrElse { emptyList() }
+        isLoading = false
+    }
+
+    LaunchedEffect(currentDocId) {
+        reload()
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        val docId = pendingExportDocId
+        pendingExportDocId = null
+        if (uri != null && docId != null) {
+            scope.launch {
+                runCatching { client.copyDocument(uri, docId) }
+                    .onSuccess { onFeedback("文件已导出", false) }
+                    .onFailure { onFeedback("导出失败: ${it.message}", true) }
+            }
+        }
+    }
+
+    val replaceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val docId = pendingReplaceDocId
+        pendingReplaceDocId = null
+        if (uri != null && docId != null) {
+            scope.launch {
+                runCatching { client.copyDocument(docId, uri) }
+                    .onSuccess {
+                        onFeedback("已替换文件内容", false)
+                        reload()
+                    }
+                    .onFailure { onFeedback("替换失败: ${it.message}", true) }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.canvas),
+    ) {
+        ClashTopBar(
+            title = profile?.name?.let { "$it · 文件" } ?: "配置文件",
+            onBack = {
+                if (pathStack.size > 1) {
+                    pathStack = pathStack.dropLast(1)
+                } else {
+                    onBack()
+                }
+            },
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
+        )
+
+        if (isLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                LatencySpinningArc(size = 24.dp, color = palette.accent)
+            }
+        } else {
+            IosBounceColumn(modifier = Modifier.weight(1f)) {
+                ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                    ) {
+                        ClashGroupedSection(
+                            title = if (pathStack.size == 1) "配置目录" else "子目录",
+                            trailingHeader = "${files.size} 项",
+                            footer = if (isEditable) "点按文件可打开、导出、替换或删除。" else "订阅配置的配置文件支持打开与导出。",
+                        ) {
+                            if (files.isEmpty()) {
+                                Text(
+                                    text = "此目录为空",
+                                    color = palette.textSecondary,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            } else {
+                                files.forEachIndexed { idx, file ->
+                                    ClashGroupedRow(
+                                        icon = if (file.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Description,
+                                        iconColor = if (file.isDirectory) ClashColors.BadgeBlue else ClashColors.BadgeIndigo,
+                                        title = file.name,
+                                        subtitle = if (file.isDirectory) "文件夹" else TrafficFormat.formatBytes(file.size),
+                                        onClick = {
+                                            if (file.isDirectory) {
+                                                pathStack = pathStack + file.id
+                                            } else {
+                                                selectedFile = file
+                                            }
+                                        },
+                                    )
+                                    if (idx < files.lastIndex) {
+                                        ClashRowDivider()
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(layout.bottomBarClearance))
+                    }
+                }
+            }
+        }
+    }
+
+    selectedFile?.let { file ->
+        val actions = buildList {
+            add(
+                IosActionItem(
+                    title = "使用外部应用打开",
+                    icon = Icons.Rounded.OpenInNew,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW)
+                                    .setDataAndType(client.buildDocumentUri(file.id), "text/plain")
+                                    .grantPermissions(),
+                            )
+                        }.onFailure {
+                            onFeedback("未找到可打开文本文件的应用", true)
+                        }
+                    },
+                ),
+            )
+            add(
+                IosActionItem(
+                    title = "导出副本",
+                    icon = Icons.Rounded.Download,
+                    onClick = {
+                        pendingExportDocId = file.id
+                        exportLauncher.launch(file.name)
+                    },
+                ),
+            )
+            if (isEditable) {
+                add(
+                    IosActionItem(
+                        title = "从本地文件替换",
+                        icon = Icons.Rounded.UploadFile,
+                        onClick = {
+                            pendingReplaceDocId = file.id
+                            replaceLauncher.launch(arrayOf("*/*"))
+                        },
+                    ),
+                )
+                if (!file.id.endsWith("config.yaml")) {
+                    add(
+                        IosActionItem(
+                            title = "删除文件",
+                            icon = Icons.Rounded.DeleteOutline,
+                            destructive = true,
+                            onClick = { deleteFileTarget = file },
+                        ),
+                    )
+                }
+            }
+        }
+        IosActionSheet(
+            title = file.name,
+            items = actions,
+            onDismiss = { selectedFile = null },
+        )
+    }
+
+    deleteFileTarget?.let { file ->
+        IosAlertDialog(
+            title = "删除文件",
+            message = "确定删除「${file.name}」吗？此操作无法撤销。",
+            confirmText = "删除",
+            isDestructive = true,
+            onDismiss = { deleteFileTarget = null },
+            onConfirm = {
+                deleteFileTarget = null
+                scope.launch {
+                    runCatching { client.deleteDocument(file.id) }
+                        .onSuccess {
+                            onFeedback("已删除 ${file.name}", false)
+                            reload()
+                        }
+                        .onFailure { onFeedback("删除失败: ${it.message}", true) }
+                }
+            },
         )
     }
 }

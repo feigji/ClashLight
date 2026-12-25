@@ -31,11 +31,14 @@ type Status struct {
 	SubTotal          *int64   `json:"subTotal,omitempty"`
 	SubExpire         *int64   `json:"subExpire,omitempty"`
 	SubUpdateInterval *int64   `json:"subUpdateInterval,omitempty"`
+	SubTitle          *string  `json:"subTitle,omitempty"`
 }
 
 type fetchHeader struct {
 	SubscriptionUserInfo  string
 	ProfileUpdateInterval string
+	ProfileTitle          string
+	ContentDisposition    string
 }
 
 func openUrl(ctx context.Context, url string) (io.ReadCloser, fetchHeader, error) {
@@ -48,6 +51,8 @@ func openUrl(ctx context.Context, url string) (io.ReadCloser, fetchHeader, error
 	return response.Body, fetchHeader{
 		SubscriptionUserInfo:  response.Header.Get("subscription-userinfo"),
 		ProfileUpdateInterval: response.Header.Get("profile-update-interval"),
+		ProfileTitle:          response.Header.Get("profile-title"),
+		ContentDisposition:    response.Header.Get("content-disposition"),
 	}, nil
 }
 
@@ -120,7 +125,8 @@ func parseProfileUpdateInterval(value string) (int64, bool) {
 func reportSubscriptionInfo(header fetchHeader, reportStatus func(string)) {
 	userinfo := header.SubscriptionUserInfo
 	updateIntervalHeader := header.ProfileUpdateInterval
-	if userinfo == "" && updateIntervalHeader == "" {
+	title := resolveSubscriptionTitle(header.ProfileTitle, header.ContentDisposition)
+	if userinfo == "" && updateIntervalHeader == "" && title == "" {
 		return
 	}
 
@@ -142,6 +148,10 @@ func reportSubscriptionInfo(header fetchHeader, reportStatus func(string)) {
 
 	if interval, ok := parseProfileUpdateInterval(updateIntervalHeader); ok {
 		status.SubUpdateInterval = &interval
+	}
+
+	if title != "" {
+		status.SubTitle = &title
 	}
 
 	bytes, _ := json.Marshal(&status)

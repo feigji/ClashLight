@@ -45,9 +45,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.github.kr328.clash.FilesActivity
-import com.github.kr328.clash.common.util.intent
-import com.github.kr328.clash.common.util.setUUID
+import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.ui.components.ClashFeedbackBanner
 import com.github.kr328.clash.ui.components.FloatingCapsuleTabBar
 import com.github.kr328.clash.ui.components.IosMotion
@@ -69,6 +67,7 @@ import com.github.kr328.clash.ui.screens.HomeScreen
 import com.github.kr328.clash.ui.screens.LanShareScreen
 import com.github.kr328.clash.ui.screens.MoreScreen
 import com.github.kr328.clash.ui.screens.OverrideSettingsScreen
+import com.github.kr328.clash.ui.screens.ProfileFilesScreen
 import com.github.kr328.clash.ui.screens.ProfilesScreen
 import com.github.kr328.clash.ui.screens.ProvidersScreen
 import com.github.kr328.clash.ui.screens.ProxiesScreen
@@ -78,6 +77,7 @@ import com.github.kr328.clash.ui.screens.StorageScreen
 import com.github.kr328.clash.ui.screens.ToolsScreen
 import com.github.kr328.clash.ui.screens.VpnSettingsScreen
 import com.github.kr328.clash.ui.state.ClashViewModel
+import com.github.kr328.clash.ui.state.DeepLinkAction
 import com.github.kr328.clash.ui.theme.ClashLightTheme
 import com.github.kr328.clash.ui.theme.LocalClashPalette
 import kotlinx.coroutines.launch
@@ -87,6 +87,7 @@ private object Routes {
     const val PROXIES = "proxies"
     const val RULES = "rules"
     const val PROFILES = "profiles"
+    const val PROFILE_FILES = "profile_files"
     const val ACTIVITY = "activity"
     const val LAN_SHARE = "lan_share"
     const val DNS_QUERY = "dns_query"
@@ -130,6 +131,7 @@ fun ClashLightApp(
     onHideFromRecentsChanged: ((Boolean) -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsState()
+    val pendingDeepLink by viewModel.pendingDeepLink.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -138,6 +140,8 @@ fun ClashLightApp(
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var showProfileCenter by rememberSaveable { mutableStateOf(false) }
     var activityInitialTab by rememberSaveable { mutableIntStateOf(0) }
+    var filesTargetProfile by remember { mutableStateOf<Profile?>(null) }
+    var pendingExternalImport by remember { mutableStateOf<DeepLinkAction.OpenProfileImport?>(null) }
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -240,6 +244,44 @@ fun ClashLightApp(
                 computeClashAdaptiveLayout(maxWidth, maxHeight)
             }
 
+            LaunchedEffect(pendingDeepLink, adaptiveLayout.isTabletLandscape) {
+                val action = pendingDeepLink ?: return@LaunchedEffect
+                when (action) {
+                    is DeepLinkAction.OpenProfileImport -> {
+                        pendingExternalImport = action
+                        if (adaptiveLayout.isTabletLandscape) {
+                            showProfileCenter = false
+                            navController.navigate(Routes.PROFILES) {
+                                popUpTo(Routes.MAIN) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        } else {
+                            showProfileCenter = true
+                        }
+                    }
+                    is DeepLinkAction.OpenProfiles -> {
+                        if (adaptiveLayout.isTabletLandscape) {
+                            showProfileCenter = false
+                            navController.navigate(Routes.PROFILES) {
+                                popUpTo(Routes.MAIN) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        } else {
+                            showProfileCenter = true
+                        }
+                    }
+                    is DeepLinkAction.OpenActivity -> {
+                        showProfileCenter = false
+                        activityInitialTab = action.tabIndex
+                        navController.navigate(Routes.ACTIVITY) {
+                            popUpTo(Routes.MAIN) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                viewModel.consumeDeepLink()
+            }
+
             CompositionLocalProvider(LocalClashAdaptiveLayout provides adaptiveLayout) {
                 Box(
                     modifier = Modifier
@@ -300,6 +342,7 @@ fun ClashLightApp(
                                             when (tab) {
                                                 MainTab.Home -> HomeScreen(
                                                     state = state,
+                                                    trafficState = viewModel.trafficState,
                                                     onToggleClash = {
                                                         if (onToggleClash != null) {
                                                             onToggleClash()
@@ -398,9 +441,20 @@ fun ClashLightApp(
                                         onCloneProfile = viewModel::cloneProfile,
                                         onDeleteProfile = viewModel::deleteProfile,
                                         onOpenFiles = { p ->
-                                            context.startActivity(FilesActivity::class.intent.setUUID(p.uuid))
+                                            filesTargetProfile = p
+                                            navController.navigate(Routes.PROFILE_FILES)
                                         },
                                         onOpenOverrides = { navController.navigate(Routes.OVERRIDE_SETTINGS) },
+                                        pendingExternalImport = pendingExternalImport,
+                                        onConsumeExternalImport = { pendingExternalImport = null },
+                                    )
+                                }
+
+                                composable(Routes.PROFILE_FILES) {
+                                    ProfileFilesScreen(
+                                        profile = filesTargetProfile,
+                                        onBack = { navController.popBackStack() },
+                                        onFeedback = { msg, isErr -> viewModel.showFeedback(msg, isErr) },
                                     )
                                 }
 
@@ -412,6 +466,7 @@ fun ClashLightApp(
                                         onRefreshConnections = viewModel::refreshConnections,
                                         onCloseConnection = viewModel::closeConnection,
                                         onCloseAllConnections = viewModel::closeAllConnections,
+                                        onClearRequestHistory = viewModel::clearRequestHistory,
                                         onStartLogs = viewModel::startLogSubscription,
                                         onStopLogs = viewModel::stopLogSubscription,
                                         onClearLogs = viewModel::clearLiveLogs,
@@ -449,6 +504,7 @@ fun ClashLightApp(
                                 composable(Routes.RUNTIME) {
                                     RuntimeStatusScreen(
                                         state = state,
+                                        trafficState = viewModel.trafficState,
                                         onBack = { navController.popBackStack() },
                                         onRefresh = viewModel::refreshRuntimeStats,
                                         onForceGc = viewModel::requestCoreGc,
@@ -575,12 +631,16 @@ fun ClashLightApp(
                             onCloneProfile = viewModel::cloneProfile,
                             onDeleteProfile = viewModel::deleteProfile,
                             onOpenFiles = { p ->
-                                context.startActivity(FilesActivity::class.intent.setUUID(p.uuid))
+                                showProfileCenter = false
+                                filesTargetProfile = p
+                                navController.navigate(Routes.PROFILE_FILES)
                             },
                             onOpenOverrides = {
                                 showProfileCenter = false
                                 navController.navigate(Routes.OVERRIDE_SETTINGS)
                             },
+                            pendingExternalImport = pendingExternalImport,
+                            onConsumeExternalImport = { pendingExternalImport = null },
                         )
                     }
 

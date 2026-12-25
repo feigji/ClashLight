@@ -1,5 +1,8 @@
 package com.github.kr328.clash.ui.theme
 
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -9,11 +12,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+/**
+ * Global no-op indication factory so Material ripple never appears anywhere in the iOS-styled UI.
+ */
+private object NoRippleIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        object : Modifier.Node(), DrawModifierNode {
+            override fun ContentDrawScope.draw() {
+                drawContent()
+            }
+        }
+
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = 0
+}
 
 enum class ClashThemeMode(val label: String) {
     System("跟随系统"),
@@ -271,7 +293,10 @@ fun ClashLightTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = ClashTypography,
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalIndication provides NoRippleIndication) {
+                content()
+            }
+        }
     }
 }

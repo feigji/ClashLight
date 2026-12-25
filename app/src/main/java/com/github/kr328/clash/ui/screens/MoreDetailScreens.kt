@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,14 +25,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,7 +56,11 @@ import com.github.kr328.clash.ui.components.ClashGroupedSection
 import com.github.kr328.clash.ui.components.ClashRowDivider
 import com.github.kr328.clash.ui.components.ClashSegmentedControl
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.components.IosBorderlessTextField
 import com.github.kr328.clash.ui.components.IosBounceColumn
+import com.github.kr328.clash.ui.components.IosPrimaryButton
+import com.github.kr328.clash.ui.components.IosSwitch
+import com.github.kr328.clash.ui.components.iosRowClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
@@ -269,28 +267,26 @@ fun ClientSettingsScreen(
                         title = "延迟测试地址",
                         footer = "用于单节点延迟测试（URLTest），默认使用 Google 204 接口。",
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            OutlinedTextField(
-                                value = delayUrlDraft,
-                                onValueChange = { delayUrlDraft = it },
-                                singleLine = true,
-                                textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Button(
+                        IosBorderlessTextField(
+                            value = delayUrlDraft,
+                            onValueChange = { delayUrlDraft = it },
+                            placeholder = "https://www.gstatic.com/generate_204",
+                            singleLine = true,
+                            monospace = true,
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            thickness = 0.5.dp,
+                            color = palette.divider,
+                        )
+                        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            IosPrimaryButton(
+                                text = "保存测速地址",
                                 onClick = {
                                     onSaveDelayTestUrl(delayUrlDraft)
                                     onFeedback("已更新延迟测试地址")
                                 },
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("保存测速地址", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            }
+                            )
                         }
                     }
 
@@ -407,7 +403,7 @@ fun AppearanceScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onSelectAccent(accent) }
+                                    .iosRowClickable { onSelectAccent(accent) }
                                     .padding(horizontal = 16.dp, vertical = 13.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -767,7 +763,7 @@ private fun SettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .iosRowClickable { onCheckedChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -779,13 +775,9 @@ private fun SettingsSwitchRow(
             }
         }
         Spacer(modifier = Modifier.width(12.dp))
-        Switch(
+        IosSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = palette.accent,
-                checkedThumbColor = Color.White,
-            ),
         )
     }
 }

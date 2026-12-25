@@ -40,16 +40,10 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -78,9 +73,13 @@ import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.ClashSegmentedControl
 import com.github.kr328.clash.ui.components.ClashTopBar
 import com.github.kr328.clash.ui.components.IosBounceLazyColumn
-import com.github.kr328.clash.ui.components.IosCircleIconButton
+import com.github.kr328.clash.ui.components.IosIconTapButton
+import com.github.kr328.clash.ui.components.IosModalSheet
 import com.github.kr328.clash.ui.components.IosMotion
+import com.github.kr328.clash.ui.components.IosSwitch
 import com.github.kr328.clash.ui.components.LatencySpinningArc
+import com.github.kr328.clash.ui.components.iosPressScaleClickable
+import com.github.kr328.clash.ui.components.iosRowClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
@@ -100,7 +99,6 @@ import kotlinx.coroutines.launch
  * - Exact iOS latency thresholds: <800ms Green, 800..1599ms Yellow, >=1600ms Orange, timeout = 8dp red dot
  * - Toolbar: Test-All sweep with live progress, Fold/Unfold, Refresh, Display Options sheet
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProxiesScreen(
     state: ClashUiState,
@@ -187,94 +185,137 @@ fun ProxiesScreen(
             .fillMaxSize()
             .background(palette.canvas),
     ) {
+        val sweep = state.sweepProgress
         ClashTopBar(
             title = "代理",
             onBack = onBack,
-            centeredTitle = onBack != null,
+            centeredTitle = false,
             maxContentWidth = layout.detailMaxWidth,
-            actions = {
-                // 1. Test All / Sweep (ClashSweepToolbarButton)
-                val sweep = state.sweepProgress
-                if (sweep != null) {
+            titleTrailing = if (sweep != null) {
+                {
                     Surface(
                         modifier = Modifier
-                            .height(34.dp)
+                            .height(28.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onSweepAll),
+                            .iosPressScaleClickable(pressedScale = 0.92f, onClick = onSweepAll),
                         shape = CircleShape,
                         color = palette.card,
                         border = BorderStroke(0.5.dp, palette.cardBorder),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            LatencySpinningArc(size = 13.dp, color = palette.accent)
+                            LatencySpinningArc(size = 12.dp, color = palette.accent)
                             Text(
                                 text = "${sweep.first}/${sweep.second}",
                                 color = palette.textSecondary,
                                 fontSize = 11.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Medium,
+                                maxLines = 1,
                             )
                         }
                     }
-                } else {
-                    IosCircleIconButton(onClick = onSweepAll) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = "全部测速",
-                            tint = if (state.isRunning) palette.accent else palette.textTertiary,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
                 }
-
-                // 2. Fold / Unfold All (ClashProxiesView.swift:2882-2905)
-                IosCircleIconButton(
-                    onClick = {
-                        if (anyExpanded) {
-                            lastExpandedGroup = expandedGroups.firstOrNull { it in visibleGroupNames }
-                            expandedGroups = emptySet()
-                            userFoldedAll = true
-                        } else {
-                            val target = lastExpandedGroup?.takeIf { it in visibleGroupNames }
-                                ?: visibleGroupNames.firstOrNull()
-                            if (target != null) {
-                                expandedGroups = setOf(target)
-                                lastExpandedGroup = target
-                                userFoldedAll = false
-                            }
-                        }
-                    },
+            } else {
+                null
+            },
+            actions = {
+                // iOS ControlGroup capsule matching ClashProxiesToolbar.swift (never overlaps title on any width)
+                Surface(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .shadow(
+                            elevation = if (palette.isDark) 0.dp else 4.dp,
+                            shape = CircleShape,
+                            ambientColor = Color(0x14000000),
+                            spotColor = Color(0x10000000),
+                        ),
+                    shape = CircleShape,
+                    color = palette.card,
+                    border = BorderStroke(0.5.dp, palette.cardBorder),
                 ) {
-                    Icon(
-                        imageVector = if (anyExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
-                        contentDescription = if (anyExpanded) "折叠全部" else "展开分组",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    ) {
+                        if (sweep == null) {
+                            IosIconTapButton(onClick = onSweepAll, size = 34.dp) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = "全部测速",
+                                    tint = if (state.isRunning) palette.accent else palette.textTertiary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(0.5.dp)
+                                    .height(16.dp)
+                                    .background(palette.divider),
+                            )
+                        }
 
-                // 3. Refresh
-                IosCircleIconButton(onClick = onRefresh) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "刷新",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                        IosIconTapButton(
+                            size = 34.dp,
+                            onClick = {
+                                if (anyExpanded) {
+                                    lastExpandedGroup = expandedGroups.firstOrNull { it in visibleGroupNames }
+                                    expandedGroups = emptySet()
+                                    userFoldedAll = true
+                                } else {
+                                    val target = lastExpandedGroup?.takeIf { it in visibleGroupNames }
+                                        ?: visibleGroupNames.firstOrNull()
+                                    if (target != null) {
+                                        expandedGroups = setOf(target)
+                                        lastExpandedGroup = target
+                                        userFoldedAll = false
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (anyExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
+                                contentDescription = if (anyExpanded) "折叠全部" else "展开分组",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
 
-                // 4. Display Options (slider.horizontal.3)
-                IosCircleIconButton(onClick = { showDisplayOptions = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "显示选项",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
+                        Box(
+                            modifier = Modifier
+                                .width(0.5.dp)
+                                .height(16.dp)
+                                .background(palette.divider),
+                        )
+
+                        IosIconTapButton(onClick = onRefresh, size = 34.dp) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "刷新",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(0.5.dp)
+                                .height(16.dp)
+                                .background(palette.divider),
+                        )
+
+                        IosIconTapButton(onClick = { showDisplayOptions = true }, size = 34.dp) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "显示选项",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
                 }
             },
         )
@@ -333,7 +374,7 @@ fun ProxiesScreen(
                                 modifier = Modifier
                                     .size(18.dp)
                                     .clip(CircleShape)
-                                    .clickable { searchQuery = "" },
+                                    .iosPressScaleClickable(pressedScale = 0.85f) { searchQuery = "" },
                             )
                         }
                     }
@@ -489,9 +530,9 @@ fun ProxiesScreen(
                                                 if (updating) {
                                                     LatencySpinningArc(size = 16.dp, color = palette.accent)
                                                 } else {
-                                                    IconButton(
+                                                    IosIconTapButton(
                                                         onClick = { onUpdateProvider(provider) },
-                                                        modifier = Modifier.size(34.dp),
+                                                        size = 34.dp,
                                                     ) {
                                                         Icon(
                                                             imageVector = Icons.Rounded.Refresh,
@@ -522,90 +563,73 @@ fun ProxiesScreen(
 
     // iOS Display Options Sheet (ClashProxiesDisplayOptionsView, ClashProxiesView.swift:4156-4323)
     if (showDisplayOptions) {
-        ModalBottomSheet(
-            onDismissRequest = { showDisplayOptions = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = palette.canvas,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        IosModalSheet(
+            title = "显示选项",
+            cancelText = "完成",
+            onDismiss = { showDisplayOptions = false },
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                Text(
-                    text = "显示选项",
-                    color = palette.textPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+            ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "排序",
+                            color = palette.textSecondary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        val sortOptions = listOf(ProxySort.Default, ProxySort.Delay, ProxySort.Title)
+                        ClashSegmentedControl(
+                            options = listOf("默认", "延迟", "名称"),
+                            selectedIndex = sortOptions.indexOf(state.proxySort).coerceAtLeast(0),
+                            onSelect = { idx -> onSortChange(sortOptions[idx]) },
+                        )
+                    }
 
-                ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "节点行样式",
+                            color = palette.textSecondary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        val densities = listOf(ProxyRowDensity.Standard, ProxyRowDensity.Compact)
+                        ClashSegmentedControl(
+                            options = densities.map { it.label },
+                            selectedIndex = densities.indexOf(state.proxyRowDensity).coerceAtLeast(0),
+                            onSelect = { idx -> onDensityChange(densities[idx]) },
+                        )
+                    }
+
+                    HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .iosRowClickable { onExcludeNotSelectableChange(!state.proxyExcludeNotSelectable) },
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "排序",
-                                color = palette.textSecondary,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "隐藏不可切换分组",
+                                color = palette.textPrimary,
+                                fontSize = 15.5.sp,
                             )
-                            val sortOptions = listOf(ProxySort.Default, ProxySort.Delay, ProxySort.Title)
-                            ClashSegmentedControl(
-                                options = listOf("默认", "延迟", "名称"),
-                                selectedIndex = sortOptions.indexOf(state.proxySort).coerceAtLeast(0),
-                                onSelect = { idx -> onSortChange(sortOptions[idx]) },
-                            )
-                        }
-
-                        HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "节点行样式",
+                                text = "仅显示支持手动选节点的策略组",
                                 color = palette.textSecondary,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            val densities = listOf(ProxyRowDensity.Standard, ProxyRowDensity.Compact)
-                            ClashSegmentedControl(
-                                options = densities.map { it.label },
-                                selectedIndex = densities.indexOf(state.proxyRowDensity).coerceAtLeast(0),
-                                onSelect = { idx -> onDensityChange(densities[idx]) },
+                                fontSize = 12.5.sp,
                             )
                         }
-
-                        HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "隐藏不可切换分组",
-                                    color = palette.textPrimary,
-                                    fontSize = 15.5.sp,
-                                )
-                                Text(
-                                    text = "仅显示支持手动选节点的策略组",
-                                    color = palette.textSecondary,
-                                    fontSize = 12.5.sp,
-                                )
-                            }
-                            Switch(
-                                checked = state.proxyExcludeNotSelectable,
-                                onCheckedChange = onExcludeNotSelectableChange,
-                                colors = SwitchDefaults.colors(
-                                    checkedTrackColor = palette.accent,
-                                    checkedThumbColor = Color.White,
-                                ),
-                            )
-                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        IosSwitch(
+                            checked = state.proxyExcludeNotSelectable,
+                            onCheckedChange = onExcludeNotSelectableChange,
+                        )
                     }
                 }
             }
@@ -649,7 +673,7 @@ private fun ProxyGroupSectionCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggleExpand)
+                .iosRowClickable(onClick = onToggleExpand)
                 .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -693,9 +717,9 @@ private fun ProxyGroupSectionCard(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (group.now.isNotBlank()) {
-                    IconButton(
+                    IosIconTapButton(
                         onClick = onLocateCurrent,
-                        modifier = Modifier.size(34.dp),
+                        size = 34.dp,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MyLocation,
@@ -710,7 +734,11 @@ private fun ProxyGroupSectionCard(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = isRunning && !isGroupTesting, onClick = onTestGroup),
+                        .iosPressScaleClickable(
+                            enabled = isRunning && !isGroupTesting,
+                            pressedScale = 0.88f,
+                            onClick = onTestGroup,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isGroupTesting) {
@@ -880,7 +908,11 @@ private fun ProxyMemberRow(
                 .width(56.dp)
                 .height(34.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = isRunning && !isTesting, onClick = onTest),
+                .iosPressScaleClickable(
+                    enabled = isRunning && !isTesting,
+                    pressedScale = 0.90f,
+                    onClick = onTest,
+                ),
             contentAlignment = Alignment.CenterEnd,
         ) {
             when {

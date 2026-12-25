@@ -1,9 +1,9 @@
 package com.github.kr328.clash.ui.components
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -25,14 +25,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -42,6 +39,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
@@ -112,34 +110,48 @@ private fun iosRubberBand(rawOffset: Float, dimension: Float): Float {
     return result * sign(rawOffset)
 }
 
+private class OverscrollStateHolder {
+    /** Read ONLY inside graphicsLayer (draw/layer phase) — never triggers recomposition or relayout. */
+    val rawOverscroll = mutableFloatStateOf(0f)
+
+    /** Plain non-snapshot field so onSizeChanged never triggers recomposition. */
+    var viewportHeight: Float = 1600f
+
+    var reboundJob: Job? = null
+}
+
 /**
  * Custom iOS-style vertical overscroll bounce (rubber-band pull at top & bottom bounds +
- * velocity-aware edge impact + spring rebound). Applied across all primary lists & screens.
+ * velocity-aware edge impact + spring rebound).
+ *
+ * Performance-critical design:
+ * - Zero coroutine launches during active touch drag (synchronous float update)
+ * - Displacement is read strictly inside `graphicsLayer` (GPU layer translation only, 0 recompositions)
  */
+@Composable
 fun Modifier.iosOverscrollBounce(
     maxVisualBouncePx: Float = 420f,
-): Modifier = composed {
+): Modifier {
     val scope = rememberCoroutineScope()
-    val rawOverscroll = remember { Animatable(0f) }
-    var viewportHeight by remember { mutableFloatStateOf(1600f) }
+    val holder = remember { OverscrollStateHolder() }
 
-    val connection = remember {
+    val connection = remember(holder, maxVisualBouncePx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
-                val current = rawOverscroll.value
+                val current = holder.rawOverscroll.floatValue
                 if (current == 0f) return Offset.Zero
-                // If user reverses drag direction while overscrolled, pull back toward 0 first
                 val deltaY = available.y
                 if ((current > 0f && deltaY < 0f) || (current < 0f && deltaY > 0f)) {
+                    holder.reboundJob?.cancel()
+                    holder.reboundJob = null
                     val next = if (current > 0f) {
                         (current + deltaY).coerceAtLeast(0f)
                     } else {
                         (current + deltaY).coerceAtMost(0f)
                     }
-                    val consumedY = next - current
-                    scope.launch { rawOverscroll.snapTo(next) }
-                    return Offset(0f, consumedY)
+                    holder.rawOverscroll.floatValue = next
+                    return Offset(0f, next - current)
                 }
                 return Offset.Zero
             }
@@ -152,19 +164,27 @@ fun Modifier.iosOverscrollBounce(
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
                 val remainingY = available.y
                 if (abs(remainingY) < 0.1f) return Offset.Zero
-                val next = (rawOverscroll.value + remainingY).coerceIn(-maxVisualBouncePx * 3f, maxVisualBouncePx * 3f)
-                scope.launch { rawOverscroll.snapTo(next) }
+                holder.reboundJob?.cancel()
+                holder.reboundJob = null
+                val limit = maxVisualBouncePx * 3f
+                holder.rawOverscroll.floatValue = (holder.rawOverscroll.floatValue + remainingY).coerceIn(-limit, limit)
                 return Offset(0f, remainingY)
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (abs(rawOverscroll.value) > 0.5f) {
-                    scope.launch {
-                        rawOverscroll.animateTo(
+                val start = holder.rawOverscroll.floatValue
+                if (abs(start) > 0.5f) {
+                    holder.reboundJob?.cancel()
+                    holder.reboundJob = scope.launch {
+                        animate(
+                            initialValue = start,
                             targetValue = 0f,
                             initialVelocity = available.y * 0.25f,
                             animationSpec = IosMotion.OverscrollReboundSpring,
-                        )
+                        ) { value, _ ->
+                            holder.rawOverscroll.floatValue = value
+                        }
+                        holder.rawOverscroll.floatValue = 0f
                     }
                     return available
                 }
@@ -173,25 +193,38 @@ fun Modifier.iosOverscrollBounce(
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 val residualY = available.y
-                if (abs(rawOverscroll.value) > 0.5f) {
-                    scope.launch {
-                        rawOverscroll.animateTo(
+                val start = holder.rawOverscroll.floatValue
+                if (abs(start) > 0.5f) {
+                    holder.reboundJob?.cancel()
+                    holder.reboundJob = scope.launch {
+                        animate(
+                            initialValue = start,
                             targetValue = 0f,
                             animationSpec = IosMotion.OverscrollReboundSpring,
-                        )
+                        ) { value, _ ->
+                            holder.rawOverscroll.floatValue = value
+                        }
+                        holder.rawOverscroll.floatValue = 0f
                     }
                 } else if (abs(residualY) > 350f) {
-                    // Subtle iOS edge-hit bounce when flinging smoothly into the top or bottom limit
                     val impulse = (residualY * 0.055f).coerceIn(-160f, 160f)
-                    scope.launch {
-                        rawOverscroll.animateTo(
+                    holder.reboundJob?.cancel()
+                    holder.reboundJob = scope.launch {
+                        animate(
+                            initialValue = 0f,
                             targetValue = impulse,
                             animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
-                        )
-                        rawOverscroll.animateTo(
+                        ) { value, _ ->
+                            holder.rawOverscroll.floatValue = value
+                        }
+                        animate(
+                            initialValue = holder.rawOverscroll.floatValue,
                             targetValue = 0f,
                             animationSpec = IosMotion.OverscrollReboundSpring,
-                        )
+                        ) { value, _ ->
+                            holder.rawOverscroll.floatValue = value
+                        }
+                        holder.rawOverscroll.floatValue = 0f
                     }
                 }
                 return available
@@ -199,13 +232,17 @@ fun Modifier.iosOverscrollBounce(
         }
     }
 
-    this
-        .onSizeChanged { if (it.height > 0) viewportHeight = it.height.toFloat() }
+    return this
+        .onSizeChanged { if (it.height > 0) holder.viewportHeight = it.height.toFloat() }
         .nestedScroll(connection)
         .graphicsLayer {
-            val visual = iosRubberBand(rawOverscroll.value, viewportHeight * 0.72f)
-                .coerceIn(-maxVisualBouncePx, maxVisualBouncePx)
-            translationY = visual
+            val raw = holder.rawOverscroll.floatValue
+            translationY = if (raw == 0f) {
+                0f
+            } else {
+                iosRubberBand(raw, holder.viewportHeight * 0.72f)
+                    .coerceIn(-maxVisualBouncePx, maxVisualBouncePx)
+            }
         }
 }
 

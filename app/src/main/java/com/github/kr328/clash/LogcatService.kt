@@ -15,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.github.kr328.clash.common.compat.getColorCompat
 import com.github.kr328.clash.common.compat.pendingIntentFlags
 import com.github.kr328.clash.common.compat.startForegroundCompat
+import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.core.model.LogMessage
@@ -126,13 +127,21 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
     }
 
     private fun createNotificationChannel() {
-        NotificationManagerCompat.from(this)
-            .createNotificationChannel(
-                NotificationChannelCompat.Builder(
-                    CHANNEL_ID,
-                    NotificationManagerCompat.IMPORTANCE_DEFAULT
-                ).setName(getString(com.github.kr328.clash.design.R.string.clash_logcat)).build()
-            )
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val nm = getSystemService(android.app.NotificationManager::class.java)
+            val channel = android.app.NotificationChannel(
+                CHANNEL_ID,
+                getString(com.github.kr328.clash.design.R.string.clash_logcat),
+                android.app.NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+                setShowBadge(false)
+                setSound(null, null)
+                enableLights(false)
+                enableVibration(false)
+            }
+            nm?.createNotificationChannel(channel)
+        }
     }
 
     private fun showNotification() {
@@ -142,11 +151,18 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
             .setColor(getColorCompat(com.github.kr328.clash.design.R.color.color_clash_light))
             .setContentTitle(getString(com.github.kr328.clash.design.R.string.clash_logcat))
             .setContentText(getString(com.github.kr328.clash.design.R.string.running))
+            .setOngoing(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .setContentIntent(
                 PendingIntent.getActivity(
                     this,
                     R.id.nf_logcat_status,
-                    LogcatActivity::class.intent
+                    MainActivity::class.intent
+                        .putExtra(Intents.EXTRA_OPEN_ACTIVITY_TAB, 2)
                         .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                     pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
                 )
