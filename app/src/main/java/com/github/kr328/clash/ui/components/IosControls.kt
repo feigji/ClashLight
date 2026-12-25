@@ -610,7 +610,10 @@ private fun IosSheetSurfaceContent(
         }
     }
 
-    BackHandler(enabled = !isDismissing) {
+    // Keep consuming back during the 360ms dismiss animation: requestDismiss
+    // is already guarded by isDismissing, and disabling here would let the
+    // back press fall through and close the sheet/page underneath.
+    BackHandler(enabled = true) {
         requestDismiss(null)
     }
 

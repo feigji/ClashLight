@@ -1015,7 +1015,10 @@ private fun IosPageSheetHost(
 
     if (!isMounted && !visible) return
 
-    BackHandler(enabled = visible) {
+    // Stay enabled while mounted so back is consumed during the exit
+    // animation (visible flips false first when dismissed externally);
+    // requestAnimatedDismiss is guarded by !visible / isDismissing.
+    BackHandler(enabled = visible || isMounted) {
         requestAnimatedDismiss()
     }
 
