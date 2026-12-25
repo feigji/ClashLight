@@ -114,6 +114,7 @@ object IosMotion {
     const val NavigationDurationMs: Int = 350
     const val NavigationParallaxDimAlpha: Float = 0.85f
     const val TabCrossfadeDurationMs: Int = 120
+    const val TopLevelCrossfadeDurationMs: Int = 150
 
     /** Unified iOS NavigationStack push/pop curve (350ms, CubicBezier(0.32, 0.72, 0, 1)). */
     fun <T> navigationPushTween(): TweenSpec<T> = tween(
@@ -124,6 +125,12 @@ object IosMotion {
     /** Subtle fast crossfade for top-level tab switching (iOS TabView switches nearly instantaneously). */
     fun <T> tabCrossfadeTween(): TweenSpec<T> = tween(
         durationMillis = TabCrossfadeDurationMs,
+        easing = FastOutSlowInEasing,
+    )
+
+    /** Crisp short crossfade for top-level sidebar destination switching (no horizontal push/parallax). */
+    fun <T> topLevelCrossfadeTween(): TweenSpec<T> = tween(
+        durationMillis = TopLevelCrossfadeDurationMs,
         easing = FastOutSlowInEasing,
     )
 }

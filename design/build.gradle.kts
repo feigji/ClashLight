@@ -9,5 +9,4 @@ dependencies {
     implementation(project(":service"))
 
     implementation(libs.androidx.core)
-    implementation(libs.google.material)
 }

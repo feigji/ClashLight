@@ -18,6 +18,7 @@ class ClashManager(private val context: Context) : IClashManager,
     CoroutineScope by CoroutineScope(Dispatchers.IO) {
     private val store = ServiceStore(context)
     private var logReceiver: ReceiveChannel<LogMessage>? = null
+    private var logJob: Job? = null
 
     override fun queryTunnelState(): TunnelState {
         return Clash.queryTunnelState()
@@ -109,30 +110,33 @@ class ClashManager(private val context: Context) : IClashManager,
 
     override fun setLogObserver(observer: ILogObserver?) {
         synchronized(this) {
-            logReceiver?.apply {
-                cancel()
-
-                Clash.forceGc()
-            }
+            logJob?.cancel()
+            logJob = null
+            logReceiver?.cancel()
+            logReceiver = null
 
             if (observer != null) {
-                logReceiver = Clash.subscribeLogcat().also { c ->
-                    launch {
-                        try {
-                            while (isActive) {
-                                observer.newItem(c.receive())
+                val channel = Clash.subscribeLogcat()
+                logReceiver = channel
+                logJob = launch {
+                    try {
+                        while (isActive) {
+                            observer.newItem(channel.receive())
+                        }
+                    } catch (e: CancellationException) {
+                        // intended behavior
+                    } catch (e: Exception) {
+                        Log.w("Log observer detached", e)
+                    } finally {
+                        withContext(NonCancellable) {
+                            channel.cancel()
+                            synchronized(this@ClashManager) {
+                                if (logReceiver === channel) {
+                                    logReceiver = null
+                                    logJob = null
+                                }
                             }
-                        } catch (e: CancellationException) {
-                            // intended behavior
-                            // ignore
-                        } catch (e: Exception) {
-                            Log.w("UI crashed", e)
-                        } finally {
-                            withContext(NonCancellable) {
-                                c.cancel()
-
-                                Clash.forceGc()
-                            }
+                            Clash.forceGc()
                         }
                     }
                 }

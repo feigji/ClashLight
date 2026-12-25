@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -246,7 +247,13 @@ fun AccessControlScreen(
     var isLoading by remember { mutableStateOf(true) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var oemPermissionNeeded by remember { mutableStateOf(false) }
-    val iconCache = remember { java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>() }
+    val iconCache = remember {
+        object : LruCache<String, ImageBitmap>(APP_ICON_CACHE_MAX_BYTES) {
+            override fun sizeOf(key: String, value: ImageBitmap): Int {
+                return (value.width * value.height * 4).coerceAtLeast(1)
+            }
+        }
+    }
 
     val latestIsRunning by rememberUpdatedState(isRunning)
     val latestMode by rememberUpdatedState(selectedMode)
@@ -323,7 +330,8 @@ fun AccessControlScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas),
+            .background(palette.canvas)
+            .imePadding(),
     ) {
         ClashTopBar(
             title = "按应用分流",
@@ -590,17 +598,19 @@ fun AccessControlScreen(
     }
 }
 
+private const val APP_ICON_CACHE_MAX_BYTES = 2 * 1024 * 1024 // ~2 MB
+
 @Composable
 private fun AccessControlAppRow(
     entry: InstalledAppEntry,
     checked: Boolean,
-    iconCache: java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>,
+    iconCache: LruCache<String, ImageBitmap>,
     onToggle: (Boolean) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val context = LocalContext.current
     val iconBitmap by produceState<ImageBitmap?>(
-        initialValue = iconCache[entry.packageName],
+        initialValue = iconCache.get(entry.packageName),
         key1 = entry.packageName,
     ) {
         if (value == null) {
@@ -608,7 +618,7 @@ private fun AccessControlAppRow(
                 runCatching {
                     val drawable = context.packageManager.getApplicationIcon(entry.packageName)
                     drawableToBitmap(drawable).asImageBitmap().also { bmp ->
-                        iconCache[entry.packageName] = bmp
+                        iconCache.put(entry.packageName, bmp)
                     }
                 }.getOrNull()
             }
@@ -685,7 +695,6 @@ private fun drawableToBitmap(drawable: Drawable): Bitmap {
 fun DnsSettingsScreen(
     state: ClashUiState,
     onBack: () -> Unit,
-    onOpenDnsQuery: () -> Unit,
     onSaveOverride: ((ConfigurationOverride) -> Unit, String) -> Unit,
 ) {
     val palette = LocalClashPalette.current
@@ -838,21 +847,9 @@ fun DnsSettingsScreen(
                                     o.dns.nameServer = null
                                     o.dns.fallback = null
                                 }
-                            }, "DNS 覆写设置已保存")
+                            }, "DNS 覆写设置已保存，可在工具 → DNS 查询验证")
                         },
                     )
-
-                    ClashGroupedSection(
-                        title = "诊断",
-                        footer = "测试域名解析结果或清空 DNS / Fake-IP 缓存。",
-                    ) {
-                        ClashGroupedRow(
-                            icon = Icons.Rounded.Search,
-                            iconColor = ClashColors.BadgeTeal,
-                            title = "DNS 查询与缓存管理",
-                            onClick = onOpenDnsQuery,
-                        )
-                    }
 
                     Spacer(modifier = Modifier.height(layout.bottomBarClearance))
                 }
@@ -1312,11 +1309,20 @@ fun ProfileFilesScreen(
             label = "profileFilesDirTransition",
         ) { stackSnapshot ->
             if (isLoading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(palette.canvas),
+                    contentAlignment = Alignment.Center,
+                ) {
                     LatencySpinningArc(size = 24.dp, color = palette.accent)
                 }
             } else {
-                IosBounceColumn(modifier = Modifier.fillMaxSize()) {
+                IosBounceColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(palette.canvas),
+                ) {
                     ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
                         Column(
                             modifier = Modifier

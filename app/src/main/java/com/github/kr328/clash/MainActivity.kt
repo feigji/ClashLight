@@ -88,6 +88,11 @@ class MainActivity : ComponentActivity() {
         viewModel.onForeground()
     }
 
+    override fun onStop() {
+        super.onStop()
+        viewModel.onBackground()
+    }
+
     private fun applyExcludeFromRecents(exclude: Boolean) {
         runCatching {
             getSystemService<ActivityManager>()?.appTasks?.firstOrNull()?.setExcludeFromRecents(exclude)

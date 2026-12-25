@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -206,7 +209,8 @@ fun ProxiesScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas),
+            .background(palette.canvas)
+            .imePadding(),
     ) {
         val sweep = state.sweepProgress
         ClashTopBar(
@@ -439,7 +443,10 @@ fun ProxiesScreen(
                 )
             }
             else -> {
-                val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val navBarBottom = WindowInsets.navigationBars
+                    .exclude(WindowInsets.ime)
+                    .asPaddingValues()
+                    .calculateBottomPadding()
                 IosBounceLazyColumn(
                     modifier = Modifier.weight(1f),
                     state = listState,

@@ -40,6 +40,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,15 +50,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.BufferedWriter
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStreamWriter
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -65,7 +75,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 data class ProxyGroupUi(
     val name: String,
@@ -208,6 +220,12 @@ data class BackupProfileRef(
 )
 
 @Immutable
+data class LogEntry(
+    val id: Long,
+    val message: LogMessage,
+)
+
+@Immutable
 data class LiveTrafficState(
     val elapsedText: String = "00:00:00",
     val uploadSpeedBytes: Long = 0L,
@@ -253,7 +271,6 @@ data class ClashUiState(
     val runtimeStats: CoreRuntimeStats = CoreRuntimeStats(),
     val dnsQueryResult: CoreDnsQueryResult? = null,
     val isQueryingDns: Boolean = false,
-    val liveLogs: List<LogMessage> = emptyList(),
     val isLogSubscribed: Boolean = false,
     val persistOverride: ConfigurationOverride = ConfigurationOverride(),
     val providers: List<Provider> = emptyList(),
@@ -316,12 +333,37 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     private val _lanRefreshing = MutableStateFlow(false)
     val lanRefreshing: StateFlow<Boolean> = _lanRefreshing.asStateFlow()
 
+    /**
+     * High-frequency live core logs isolated from [ClashUiState] (like [trafficState]) so batched
+     * log flushes never trigger full-app recompositions outside Activity -> Logs.
+     */
+    private val _liveLogs = MutableStateFlow<List<LogEntry>>(emptyList())
+    val liveLogs: StateFlow<List<LogEntry>> = _liveLogs.asStateFlow()
+
     private val _pendingDeepLink = MutableStateFlow<DeepLinkAction?>(null)
     val pendingDeepLink: StateFlow<DeepLinkAction?> = _pendingDeepLink.asStateFlow()
 
     private val requestHistoryLock = Any()
     private val requestHistoryMap = LinkedHashMap<String, CoreRequestHistoryItem>()
     private val logFileLock = Any()
+    private val logSubscriptionStateLock = Any()
+    private val logObserverMutex = Mutex()
+    private val logSubscriptionGeneration = AtomicLong(0L)
+    private val profileNodeCountCacheLock = Any()
+    private val profileNodeCountCache = HashMap<UUID, Pair<Long, Int>>()
+    private val refreshConnectionsInFlight = AtomicBoolean(false)
+    private val persistedLogsLoaded = AtomicBoolean(false)
+    private val logSequence = AtomicLong(0L)
+
+    @Volatile
+    private var isInForeground: Boolean = false
+    private var lastRefreshAllElapsedMs: Long = 0L
+
+    private var activeLogWriterDate: String? = null
+    private var activeLogWriter: BufferedWriter? = null
+    private var activeLogWriterBytes: Long = 0L
+    private var logChannel: Channel<LogMessage>? = null
+    private var logFlushJob: Job? = null
 
     private var tickerJob: Job? = null
     private var feedbackJob: Job? = null
@@ -330,6 +372,9 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     private val broadcastObserver = object : Broadcasts.Observer {
         override fun onServiceRecreated() {
+            stopTrafficTicker()
+            stopLogSubscription()
+            egressJob?.cancel()
             _trafficState.value = LiveTrafficState()
             val updatedHistory = markAllRequestsClosed()
             _state.update {
@@ -342,7 +387,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     requestHistory = updatedHistory,
                 )
             }
-            refreshAll()
+            refreshAll(force = true)
         }
 
         override fun onStarted() {
@@ -355,10 +400,12 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                         ?: System.currentTimeMillis(),
                 )
             }
-            startTrafficTicker()
-            refreshAll()
+            if (isInForeground) {
+                startTrafficTicker()
+            }
+            refreshAll(force = true)
             checkEgressIp()
-            if (_state.value.logRecordingEnabled) {
+            if (isInForeground && _state.value.logRecordingEnabled) {
                 startLogSubscription()
             }
         }
@@ -383,15 +430,17 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             if (!cause.isNullOrBlank()) {
                 showFeedback("服务已停止：$cause", isError = true)
             }
-            refreshAll()
+            refreshAll(force = true)
         }
 
         override fun onProfileChanged() {
+            invalidateProfileNodeCountCache()
             refreshProfiles()
             refreshRulesForActiveProfile()
         }
 
         override fun onProfileUpdateCompleted(uuid: UUID?) {
+            invalidateProfileNodeCountCache(uuid)
             showFeedback("订阅更新完成")
             refreshProfiles()
             refreshRulesForActiveProfile()
@@ -411,7 +460,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     startTimeMillis = status?.startTimeMillis ?: it.startTimeMillis,
                 )
             }
-            refreshAll()
+            refreshAll(force = true)
             if (status != null) {
                 checkEgressIp()
             }
@@ -421,13 +470,10 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     init {
         Remote.broadcasts.addObserver(broadcastObserver)
         syncInitialStatus()
-        pruneAndLoadPersistedLogs()
+        pruneExpiredLogsOnly()
         refreshAll()
         if (_state.value.isRunning) {
             checkEgressIp()
-            if (_state.value.logRecordingEnabled) {
-                startLogSubscription()
-            }
         }
     }
 
@@ -435,14 +481,27 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         Remote.broadcasts.removeObserver(broadcastObserver)
         stopTrafficTicker()
         stopLogSubscription()
+        synchronized(logFileLock) {
+            closeLogWriterLocked()
+        }
         sweepJob?.cancel()
         egressJob?.cancel()
         super.onCleared()
     }
 
     fun onForeground() {
+        isInForeground = true
         syncInitialStatus()
         refreshAll()
+        if (_state.value.isRunning && _state.value.logRecordingEnabled) {
+            startLogSubscription()
+        }
+    }
+
+    fun onBackground() {
+        isInForeground = false
+        stopTrafficTicker()
+        stopLogSubscription()
     }
 
     fun handleExternalIntent(intent: Intent?) {
@@ -493,20 +552,34 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                 startTimeMillis = status?.startTimeMillis ?: 0L,
             )
         }
-        if (running) {
+        if (running && isInForeground) {
             startTrafficTicker()
         } else {
             stopTrafficTicker()
         }
     }
 
-    fun refreshAll() {
+    fun refreshAll(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastRefreshAllElapsedMs > 0L && now - lastRefreshAllElapsedMs < REFRESH_ALL_THROTTLE_MS) {
+            return
+        }
+        lastRefreshAllElapsedMs = now
         refreshProfiles()
         refreshClashState()
         refreshRulesForActiveProfile()
         refreshLanShare()
-        refreshStorageAndGeo()
         refreshPersistOverride()
+    }
+
+    private fun invalidateProfileNodeCountCache(uuid: UUID? = null) {
+        synchronized(profileNodeCountCacheLock) {
+            if (uuid == null) {
+                profileNodeCountCache.clear()
+            } else {
+                profileNodeCountCache.remove(uuid)
+            }
+        }
     }
 
     fun refreshProfiles() {
@@ -514,30 +587,67 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 val all = withProfile { queryAll() }
                 val active = withProfile { queryActive() }
-                val counts = withContext(Dispatchers.IO) {
-                    val map = mutableMapOf<UUID, Int>()
-                    all.filter { it.imported }.forEach { profile ->
-                        runCatching {
-                            val uri = filesClient.buildDocumentUri("${profile.uuid}/config.yaml")
-                            val text = app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                            if (!text.isNullOrBlank()) {
-                                val c = RuleParser.countYamlProxies(text)
-                                if (c > 0) map[profile.uuid] = c
+                val validUuids = all.mapTo(HashSet(all.size)) { it.uuid }
+                val cachedCounts = synchronized(profileNodeCountCacheLock) {
+                    profileNodeCountCache.keys.retainAll(validUuids)
+                    buildMap<UUID, Int> {
+                        for (profile in all) {
+                            val cached = profileNodeCountCache[profile.uuid]
+                            if (cached != null && cached.first == profile.updatedAt && cached.second > 0) {
+                                put(profile.uuid, cached.second)
                             }
                         }
                     }
-                    map
                 }
                 _state.update {
                     it.copy(
                         profiles = all,
                         activeProfile = active,
-                        profileNodeCounts = counts,
+                        profileNodeCounts = cachedCounts,
                         switchingProfileId = null,
                     )
                 }
             }.onFailure {
                 Log.w("Refresh profiles failed: ${it.message}", it)
+            }
+        }
+    }
+
+    fun refreshProfileNodeCounts() {
+        val importedProfiles = _state.value.profiles.filter { it.imported }
+        if (importedProfiles.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val missingOrStale = synchronized(profileNodeCountCacheLock) {
+                importedProfiles.filter { profile ->
+                    val cached = profileNodeCountCache[profile.uuid]
+                    cached == null || cached.first != profile.updatedAt
+                }
+            }
+            if (missingOrStale.isEmpty()) return@launch
+
+            val parsed = HashMap<UUID, Pair<Long, Int>>(missingOrStale.size)
+            for (profile in missingOrStale) {
+                runCatching {
+                    val uri = filesClient.buildDocumentUri("${profile.uuid}/config.yaml")
+                    val text = app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    val c = if (!text.isNullOrBlank()) RuleParser.countYamlProxies(text) else 0
+                    parsed[profile.uuid] = profile.updatedAt to c
+                }
+            }
+
+            val updatedCounts = synchronized(profileNodeCountCacheLock) {
+                profileNodeCountCache.putAll(parsed)
+                buildMap<UUID, Int> {
+                    for (profile in _state.value.profiles) {
+                        val cached = profileNodeCountCache[profile.uuid]
+                        if (cached != null && cached.second > 0) {
+                            put(profile.uuid, cached.second)
+                        }
+                    }
+                }
+            }
+            if (updatedCounts != _state.value.profileNodeCounts) {
+                _state.update { it.copy(profileNodeCounts = updatedCounts) }
             }
         }
     }
@@ -676,28 +786,33 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshConnections() {
+        if (!refreshConnectionsInFlight.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
-            if (!_state.value.isRunning) {
-                val closedHistory = markAllRequestsClosed()
-                _state.update { it.copy(connections = emptyList(), requestHistory = closedHistory) }
-                return@launch
-            }
-            runCatching {
-                val raw = withClash { queryConnectionsJson() }
-                val snap = json.decodeFromString(CoreConnectionsSnapshot.serializer(), raw)
-                val history = if (_state.value.requestsPaused) {
-                    _state.value.requestHistory
-                } else {
-                    mergeConnectionSnapshot(snap.connections)
+            try {
+                if (!_state.value.isRunning) {
+                    val closedHistory = markAllRequestsClosed()
+                    _state.update { it.copy(connections = emptyList(), requestHistory = closedHistory) }
+                    return@launch
                 }
-                _state.update {
-                    it.copy(
-                        connections = snap.connections,
-                        requestHistory = history,
-                    )
+                runCatching {
+                    val raw = withClash { queryConnectionsJson() }
+                    val snap = json.decodeFromString(CoreConnectionsSnapshot.serializer(), raw)
+                    val history = if (_state.value.requestsPaused) {
+                        _state.value.requestHistory
+                    } else {
+                        mergeConnectionSnapshot(snap.connections)
+                    }
+                    _state.update {
+                        it.copy(
+                            connections = snap.connections,
+                            requestHistory = history,
+                        )
+                    }
+                }.onFailure {
+                    Log.w("Refresh connections failed: ${it.message}")
                 }
-            }.onFailure {
-                Log.w("Refresh connections failed: ${it.message}")
+            } finally {
+                refreshConnectionsInFlight.set(false)
             }
         }
     }
@@ -844,115 +959,430 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startLogSubscription() {
-        if (!_state.value.logRecordingEnabled || _state.value.isLogSubscribed) return
-        _state.update { it.copy(isLogSubscribed = true) }
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                withClash {
-                    setLogObserver(object : ILogObserver {
-                        override fun newItem(log: LogMessage) {
-                            if (!_state.value.logRecordingEnabled) return
-                            appendPersistedLog(log)
-                            _state.update { s ->
-                                val next = if (s.liveLogs.size >= MAX_IN_MEMORY_LOGS) {
-                                    s.liveLogs.drop(1) + log
-                                } else {
-                                    s.liveLogs + log
-                                }
-                                s.copy(liveLogs = next)
+        val (generation, channel) = synchronized(logSubscriptionStateLock) {
+            if (!isInForeground || !_state.value.logRecordingEnabled || !_state.value.isRunning || _state.value.isLogSubscribed) {
+                return
+            }
+            val nextGen = logSubscriptionGeneration.incrementAndGet()
+            _state.update { it.copy(isLogSubscribed = true) }
+
+            val newChannel = Channel<LogMessage>(
+                capacity = LOG_CHANNEL_CAPACITY,
+                onBufferOverflow = BufferOverflow.DROP_OLDEST,
+            )
+            logChannel?.close()
+            logChannel = newChannel
+            logFlushJob?.cancel()
+            logFlushJob = viewModelScope.launch(Dispatchers.IO) {
+                val batch = ArrayList<LogMessage>(LOG_FLUSH_BATCH_SIZE)
+                try {
+                    while (isActive) {
+                        val first = newChannel.receiveCatching().getOrNull() ?: break
+                        batch.add(first)
+                        val deadline = SystemClock.elapsedRealtime() + LOG_FLUSH_INTERVAL_MS
+                        while (batch.size < LOG_FLUSH_BATCH_SIZE) {
+                            val immediate = newChannel.tryReceive().getOrNull()
+                            if (immediate != null) {
+                                batch.add(immediate)
+                                continue
+                            }
+                            val remaining = deadline - SystemClock.elapsedRealtime()
+                            if (remaining <= 0L) break
+                            val next = withTimeoutOrNull(remaining) {
+                                newChannel.receiveCatching().getOrNull()
+                            }
+                            if (next != null) {
+                                batch.add(next)
+                            } else {
+                                break
                             }
                         }
-                    })
+                        flushLogBatch(batch)
+                        batch.clear()
+                    }
+                } finally {
+                    // Drain any remaining buffered entries on graceful stop / background
+                    while (true) {
+                        val next = newChannel.tryReceive().getOrNull() ?: break
+                        batch.add(next)
+                        if (batch.size >= LOG_FLUSH_BATCH_SIZE) {
+                            flushLogBatch(batch)
+                            batch.clear()
+                        }
+                    }
+                    if (batch.isNotEmpty()) {
+                        flushLogBatch(batch)
+                        batch.clear()
+                    }
+                    synchronized(logFileLock) {
+                        closeLogWriterLocked()
+                    }
                 }
-            }.onFailure {
-                _state.update { it.copy(isLogSubscribed = false) }
+            }
+            nextGen to newChannel
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            logObserverMutex.withLock {
+                if (logSubscriptionGeneration.get() != generation) {
+                    channel.close()
+                    return@withLock
+                }
+                runCatching {
+                    withClash {
+                        if (logSubscriptionGeneration.get() != generation) return@withClash
+                        setLogObserver(object : ILogObserver {
+                            override fun newItem(log: LogMessage) {
+                                if (logSubscriptionGeneration.get() != generation || !_state.value.logRecordingEnabled) return
+                                channel.trySend(log)
+                            }
+                        })
+                    }
+                }.onFailure {
+                    channel.close()
+                    synchronized(logSubscriptionStateLock) {
+                        if (logChannel === channel) {
+                            logChannel = null
+                            _state.update { s -> s.copy(isLogSubscribed = false) }
+                        }
+                    }
+                }
             }
         }
     }
 
     fun stopLogSubscription() {
-        if (!_state.value.isLogSubscribed) return
-        _state.update { it.copy(isLogSubscribed = false) }
+        val generation = synchronized(logSubscriptionStateLock) {
+            val wasSubscribed = _state.value.isLogSubscribed
+            val activeChannel = logChannel
+            if (!wasSubscribed && activeChannel == null) return
+            val nextGen = logSubscriptionGeneration.incrementAndGet()
+            if (wasSubscribed) {
+                _state.update { it.copy(isLogSubscribed = false) }
+            }
+            logChannel = null
+            activeChannel?.close()
+            nextGen
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { withClash { setLogObserver(null) } }
+            logObserverMutex.withLock {
+                if (logSubscriptionGeneration.get() != generation) return@withLock
+                runCatching {
+                    withClash {
+                        if (logSubscriptionGeneration.get() != generation) return@withClash
+                        setLogObserver(null)
+                    }
+                }
+            }
         }
     }
 
     fun clearLiveLogs() {
-        _state.update { it.copy(liveLogs = emptyList()) }
+        _liveLogs.value = emptyList()
+        persistedLogsLoaded.set(true)
         viewModelScope.launch(Dispatchers.IO) {
             synchronized(logFileLock) {
+                closeLogWriterLocked()
                 File(app.cacheDir, "logs").deleteRecursively()
+                _liveLogs.value = emptyList()
+                persistedLogsLoaded.set(true)
             }
             refreshStorageAndGeo()
         }
         showFeedback("已清空日志")
     }
 
-    private fun pruneAndLoadPersistedLogs() {
+    fun ensurePersistedLogsLoaded() {
+        if (!_state.value.logRecordingEnabled) return
+        if (persistedLogsLoaded.get()) return
+        pruneAndLoadPersistedLogs(forceReload = false)
+    }
+
+    private fun pruneExpiredLogsOnly() {
         viewModelScope.launch(Dispatchers.IO) {
-            val loaded = synchronized(logFileLock) {
+            synchronized(logFileLock) {
                 val dir = File(app.cacheDir, "logs")
-                if (!dir.exists()) return@synchronized emptyList<LogMessage>()
-                val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                val cutoffMillis = System.currentTimeMillis() - prefs.logRetention.days.toLong() * 86_400_000L
-                val files = dir.listFiles { f -> f.isFile && f.name.startsWith("core-") && f.name.endsWith(".log") }
-                    ?.sortedBy { it.name }
-                    .orEmpty()
-                val keptFiles = mutableListOf<File>()
-                for (file in files) {
-                    val datePart = file.name.removePrefix("core-").removeSuffix(".log")
-                    val parsed = runCatching { dayFmt.parse(datePart)?.time }.getOrNull()
-                    if (parsed != null && parsed + 86_400_000L < cutoffMillis) {
-                        runCatching { file.delete() }
-                    } else {
-                        keptFiles.add(file)
-                    }
-                }
-                val parsedEntries = ArrayList<LogMessage>(MAX_IN_MEMORY_LOGS)
-                for (file in keptFiles) {
-                    runCatching {
-                        file.forEachLine(Charsets.UTF_8) { line ->
-                            val firstTab = line.indexOf('\t')
-                            val secondTab = if (firstTab > 0) line.indexOf('\t', firstTab + 1) else -1
-                            if (firstTab > 0 && secondTab > firstTab) {
-                                val ts = line.substring(0, firstTab).toLongOrNull() ?: return@forEachLine
-                                val levelName = line.substring(firstTab + 1, secondTab)
-                                val level = runCatching { LogMessage.Level.valueOf(levelName) }
-                                    .getOrDefault(LogMessage.Level.Info)
-                                val msg = line.substring(secondTab + 1)
-                                parsedEntries.add(LogMessage(level = level, message = msg, time = Date(ts)))
-                            }
-                        }
-                    }
-                }
-                if (parsedEntries.size > MAX_IN_MEMORY_LOGS) {
-                    parsedEntries.takeLast(MAX_IN_MEMORY_LOGS)
-                } else {
-                    parsedEntries
-                }
-            }
-            if (loaded.isNotEmpty()) {
-                _state.update { s ->
-                    if (s.liveLogs.isEmpty()) s.copy(liveLogs = loaded) else s
+                if (dir.exists()) {
+                    pruneExpiredLogFilesLocked(dir)
                 }
             }
         }
     }
 
-    private fun appendPersistedLog(log: LogMessage) {
+    private fun pruneAndLoadPersistedLogs(forceReload: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            loadPersistedLogsBlocking(forceReload = forceReload)
+        }
+    }
+
+    private fun loadPersistedLogsBlocking(forceReload: Boolean) {
+        synchronized(logFileLock) {
+            val shouldLoad = _state.value.logRecordingEnabled
+            if (!forceReload && shouldLoad && persistedLogsLoaded.get()) {
+                return
+            }
+            flushLogWriterLocked()
+            val dir = File(app.cacheDir, "logs")
+            if (!dir.exists()) {
+                if (shouldLoad) {
+                    persistedLogsLoaded.set(true)
+                    if (forceReload) {
+                        _liveLogs.value = emptyList()
+                    }
+                }
+                return
+            }
+            val keptFiles = pruneExpiredLogFilesLocked(dir)
+            if (!shouldLoad) {
+                return
+            }
+            val messages = loadNewestPersistedLogsLocked(keptFiles, MAX_IN_MEMORY_LOGS)
+            val loaded = messages.map { LogEntry(id = logSequence.incrementAndGet(), message = it) }
+            persistedLogsLoaded.set(true)
+            if (forceReload) {
+                _liveLogs.value = loaded
+            } else if (loaded.isNotEmpty()) {
+                _liveLogs.update { current ->
+                    mergePersistedAndLiveLogs(persisted = loaded, live = current)
+                }
+            }
+        }
+    }
+
+    private data class LogDedupKey(
+        val timeMillis: Long,
+        val level: LogMessage.Level,
+        val normalizedMessage: String,
+    )
+
+    private fun LogMessage.toDedupKey(): LogDedupKey = LogDedupKey(
+        timeMillis = time.time,
+        level = level,
+        normalizedMessage = message.replace('\n', ' ').replace('\r', ' '),
+    )
+
+    private fun mergePersistedAndLiveLogs(
+        persisted: List<LogEntry>,
+        live: List<LogEntry>,
+        maxCount: Int = MAX_IN_MEMORY_LOGS,
+    ): List<LogEntry> {
+        if (maxCount <= 0) return emptyList()
+        if (live.isEmpty()) {
+            return if (persisted.size > maxCount) persisted.takeLast(maxCount) else persisted
+        }
+        if (persisted.isEmpty()) {
+            return if (live.size > maxCount) live.takeLast(maxCount) else live
+        }
+
+        val liveKeyCounts = HashMap<LogDedupKey, Int>(live.size * 2)
+        for (entry in live) {
+            val key = entry.message.toDedupKey()
+            liveKeyCounts[key] = (liveKeyCounts[key] ?: 0) + 1
+        }
+
+        val keptPersistedReversed = ArrayList<LogEntry>(persisted.size)
+        for (i in persisted.lastIndex downTo 0) {
+            val entry = persisted[i]
+            val key = entry.message.toDedupKey()
+            val remaining = liveKeyCounts[key] ?: 0
+            if (remaining > 0) {
+                if (remaining == 1) {
+                    liveKeyCounts.remove(key)
+                } else {
+                    liveKeyCounts[key] = remaining - 1
+                }
+            } else {
+                keptPersistedReversed.add(entry)
+            }
+        }
+        keptPersistedReversed.reverse()
+
+        val total = keptPersistedReversed.size + live.size
+        return if (total <= maxCount) {
+            ArrayList<LogEntry>(total).apply {
+                addAll(keptPersistedReversed)
+                addAll(live)
+            }
+        } else {
+            val dropCount = total - maxCount
+            if (dropCount >= keptPersistedReversed.size) {
+                live.takeLast(maxCount)
+            } else {
+                ArrayList<LogEntry>(maxCount).apply {
+                    addAll(keptPersistedReversed.subList(dropCount, keptPersistedReversed.size))
+                    addAll(live)
+                }
+            }
+        }
+    }
+
+    private fun pruneExpiredLogFilesLocked(dir: File): List<File> {
+        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cutoffMillis = System.currentTimeMillis() - prefs.logRetention.days.toLong() * 86_400_000L
+        val files = dir.listFiles { f -> f.isFile && f.name.startsWith("core-") && f.name.endsWith(".log") }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        val keptFiles = mutableListOf<File>()
+        for (file in files) {
+            val datePart = file.name.removePrefix("core-").removeSuffix(".log")
+            val parsed = runCatching { dayFmt.parse(datePart)?.time }.getOrNull()
+            if (parsed != null && parsed + 86_400_000L < cutoffMillis) {
+                runCatching { file.delete() }
+            } else {
+                keptFiles.add(file)
+            }
+        }
+        return keptFiles
+    }
+
+    private fun loadNewestPersistedLogsLocked(keptFiles: List<File>, limit: Int): List<LogMessage> {
+        if (keptFiles.isEmpty() || limit <= 0) return emptyList()
+        val reversedCollected = ArrayList<LogMessage>(limit)
+        for (file in keptFiles.asReversed()) {
+            val remaining = limit - reversedCollected.size
+            if (remaining <= 0) break
+            readTailLogEntriesReverse(file, remaining, reversedCollected)
+        }
+        reversedCollected.reverse()
+        return reversedCollected
+    }
+
+    /**
+     * Reads a UTF-8 log file backwards from EOF in fixed chunks, stopping as soon as [limit]
+     * valid entries are collected (appended newest-first into [dest]).
+     */
+    private fun readTailLogEntriesReverse(
+        file: File,
+        limit: Int,
+        dest: MutableList<LogMessage>,
+    ) {
+        if (!file.exists() || file.length() <= 0L || limit <= 0) return
+        val startSize = dest.size
+        runCatching {
+            RandomAccessFile(file, "r").use { raf ->
+                val chunkSize = 8192
+                val buf = ByteArray(chunkSize)
+                val lineBuf = ByteArrayOutputStream(256)
+                var pos = raf.length()
+
+                fun emitReversedLine(): Boolean {
+                    if (lineBuf.size() == 0) return false
+                    val raw = lineBuf.toByteArray()
+                    lineBuf.reset()
+                    var lo = 0
+                    var hi = raw.lastIndex
+                    while (lo < hi) {
+                        val tmp = raw[lo]
+                        raw[lo] = raw[hi]
+                        raw[hi] = tmp
+                        lo++
+                        hi--
+                    }
+                    val line = String(raw, Charsets.UTF_8)
+                    val parsed = parsePersistedLogLine(line)
+                    if (parsed != null) {
+                        dest.add(parsed)
+                        if (dest.size - startSize >= limit) return true
+                    }
+                    return false
+                }
+
+                while (pos > 0L && dest.size - startSize < limit) {
+                    val readLen = minOf(chunkSize.toLong(), pos).toInt()
+                    pos -= readLen
+                    raf.seek(pos)
+                    raf.readFully(buf, 0, readLen)
+                    for (i in readLen - 1 downTo 0) {
+                        val b = buf[i]
+                        if (b == '\n'.code.toByte()) {
+                            if (emitReversedLine()) return@use
+                        } else if (b != '\r'.code.toByte()) {
+                            lineBuf.write(b.toInt())
+                        }
+                    }
+                }
+                if (dest.size - startSize < limit) {
+                    emitReversedLine()
+                }
+            }
+        }
+    }
+
+    private fun parsePersistedLogLine(line: String): LogMessage? {
+        val firstTab = line.indexOf('\t')
+        val secondTab = if (firstTab > 0) line.indexOf('\t', firstTab + 1) else -1
+        if (firstTab <= 0 || secondTab <= firstTab) return null
+        val ts = line.substring(0, firstTab).toLongOrNull() ?: return null
+        val levelName = line.substring(firstTab + 1, secondTab)
+        val level = runCatching { LogMessage.Level.valueOf(levelName) }
+            .getOrDefault(LogMessage.Level.Info)
+        val msg = line.substring(secondTab + 1)
+        return LogMessage(level = level, message = msg, time = Date(ts))
+    }
+
+    private fun flushLogBatch(batch: List<LogMessage>) {
+        if (batch.isEmpty()) return
         synchronized(logFileLock) {
             runCatching {
                 val dir = File(app.cacheDir, "logs").apply { mkdirs() }
                 val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                val todayFile = File(dir, "core-${dayFmt.format(log.time)}.log")
-                if (todayFile.exists() && todayFile.length() >= MAX_DAILY_LOG_BYTES) {
-                    return
+                for (log in batch) {
+                    val dateKey = dayFmt.format(log.time)
+                    if (activeLogWriter == null || activeLogWriterDate != dateKey) {
+                        closeLogWriterLocked()
+                        val file = File(dir, "core-$dateKey.log")
+                        activeLogWriterDate = dateKey
+                        activeLogWriterBytes = if (file.exists()) file.length() else 0L
+                        activeLogWriter = BufferedWriter(
+                            OutputStreamWriter(FileOutputStream(file, true), Charsets.UTF_8),
+                            8192,
+                        )
+                    }
+                    if (activeLogWriterBytes >= MAX_DAILY_LOG_BYTES) continue
+                    val safeMsg = log.message.replace('\n', ' ').replace('\r', ' ')
+                    val serialized = "${log.time.time}\t${log.level.name}\t$safeMsg\n"
+                    activeLogWriter?.write(serialized)
+                    activeLogWriterBytes += serialized.toByteArray(Charsets.UTF_8).size
                 }
-                val safeMsg = log.message.replace('\n', ' ').replace('\r', ' ')
-                todayFile.appendText("${log.time.time}\t${log.level.name}\t$safeMsg\n", Charsets.UTF_8)
+                activeLogWriter?.flush()
+            }
+
+            val entries = batch.map { LogEntry(id = logSequence.incrementAndGet(), message = it) }
+            _liveLogs.update { current ->
+                val total = current.size + entries.size
+                if (total > MAX_IN_MEMORY_LOGS) {
+                    val dropCount = total - MAX_IN_MEMORY_LOGS
+                    if (dropCount >= current.size) {
+                        entries.takeLast(MAX_IN_MEMORY_LOGS)
+                    } else {
+                        ArrayList<LogEntry>(MAX_IN_MEMORY_LOGS).apply {
+                            addAll(current.subList(dropCount, current.size))
+                            addAll(entries)
+                        }
+                    }
+                } else {
+                    ArrayList<LogEntry>(total).apply {
+                        addAll(current)
+                        addAll(entries)
+                    }
+                }
             }
         }
+    }
+
+    private fun flushLogWriterLocked() {
+        runCatching { activeLogWriter?.flush() }
+    }
+
+    private fun closeLogWriterLocked() {
+        runCatching {
+            activeLogWriter?.flush()
+            activeLogWriter?.close()
+        }
+        activeLogWriter = null
+        activeLogWriterDate = null
+        activeLogWriterBytes = 0L
     }
 
     /**
@@ -1475,6 +1905,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 _state.update { it.copy(profileCommitStatus = null) }
+                invalidateProfileNodeCountCache(createdUuid)
                 refreshProfiles()
                 refreshRulesForActiveProfile()
                 showFeedback("已导入并选中「$finalName」")
@@ -1514,6 +1945,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 _state.update { it.copy(profileCommitStatus = null) }
+                invalidateProfileNodeCountCache(createdUuid)
                 refreshProfiles()
                 refreshRulesForActiveProfile()
                 showFeedback("已导入本地配置「$cleanName」")
@@ -1561,6 +1993,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     finalName = queryByUUID(profile.uuid)?.name ?: cleanName
                 }
                 _state.update { it.copy(profileCommitStatus = null) }
+                invalidateProfileNodeCountCache(profile.uuid)
                 refreshProfiles()
                 refreshRulesForActiveProfile()
                 showFeedback("已保存配置「$finalName」")
@@ -1585,6 +2018,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                 val updatedName = runCatching {
                     withProfile { queryByUUID(profile.uuid)?.name }
                 }.getOrNull() ?: profile.name
+                invalidateProfileNodeCountCache(profile.uuid)
                 refreshProfiles()
                 refreshRulesForActiveProfile()
                 showFeedback("已更新「$updatedName」")
@@ -1611,6 +2045,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+                invalidateProfileNodeCountCache()
                 refreshProfiles()
                 refreshRulesForActiveProfile()
                 showFeedback(if (updatedCount > 0) "已更新 $updatedCount 份配置" else "没有可更新的远程配置")
@@ -1925,7 +2360,12 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLogsCache() {
         viewModelScope.launch(Dispatchers.IO) {
-            File(app.cacheDir, "logs").deleteRecursively()
+            synchronized(logFileLock) {
+                closeLogWriterLocked()
+                File(app.cacheDir, "logs").deleteRecursively()
+                _liveLogs.value = emptyList()
+                persistedLogsLoaded.set(true)
+            }
             File(app.cacheDir, "exports").deleteRecursively()
             refreshStorageAndGeo()
             showFeedback("已清理历史日志缓存")
@@ -1958,7 +2398,11 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun buildRedactedLogExportText(): String {
+        if (_state.value.logRecordingEnabled && !persistedLogsLoaded.get()) {
+            loadPersistedLogsBlocking(forceReload = false)
+        }
         val s = _state.value
+        val logsSnapshot = _liveLogs.value.map { it.message }
         return LogRedactor.buildExportText(
             appVersion = currentAppVersionSummary(),
             coreVersion = s.coreVersion,
@@ -1966,7 +2410,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             kernelLogLevel = s.persistOverride.logLevel,
             logRecordingEnabled = s.logRecordingEnabled,
             logRetentionDays = s.logRetention.days,
-            liveLogs = s.liveLogs,
+            liveLogs = logsSnapshot,
             connections = s.connections,
             requestHistory = s.requestHistory,
             extraSecrets = collectRuntimeSecretsForRedaction(),
@@ -2048,7 +2492,8 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         prefs.logRecordingEnabled = enabled
         _state.update { it.copy(logRecordingEnabled = enabled) }
         if (enabled) {
-            if (_state.value.isRunning) {
+            ensurePersistedLogsLoaded()
+            if (isInForeground && _state.value.isRunning) {
                 startLogSubscription()
             }
             if (!silent) showFeedback("已开启日志记录")
@@ -2061,7 +2506,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     fun setLogRetention(retention: LogRetention, silent: Boolean = false) {
         prefs.logRetention = retention
         _state.update { it.copy(logRetention = retention) }
-        pruneAndLoadPersistedLogs()
+        pruneAndLoadPersistedLogs(forceReload = true)
         if (!silent) showFeedback("日志保留时长已设为 ${retention.label}")
     }
 
@@ -2094,8 +2539,12 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        private const val REFRESH_ALL_THROTTLE_MS = 2_000L
         private const val MAX_IN_MEMORY_LOGS = 400
         private const val MAX_DAILY_LOG_BYTES = 20L * 1024L * 1024L
+        private const val LOG_CHANNEL_CAPACITY = 512
+        private const val LOG_FLUSH_BATCH_SIZE = 50
+        private const val LOG_FLUSH_INTERVAL_MS = 100L
         private val BUILTIN_NON_TESTABLE_NAMES = setOf(
             "DIRECT",
             "REJECT",

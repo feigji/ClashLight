@@ -23,7 +23,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,12 +36,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,14 +55,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -127,6 +130,15 @@ private object Routes {
     const val ABOUT = "about"
 }
 
+private val TOP_LEVEL_ROUTES = setOf(
+    Routes.MAIN,
+    Routes.PROXIES,
+    Routes.RULES,
+    Routes.ACTIVITY,
+    Routes.PROFILES,
+    Routes.ABOUT,
+)
+
 private enum class HomePageSheet {
     Profiles,
     Proxies,
@@ -142,8 +154,8 @@ private fun sidebarSelectionForRoute(
     Routes.RULES -> SidebarDestination.Rules
     Routes.ACTIVITY -> SidebarDestination.Activity
     Routes.PROFILES, Routes.PROFILE_FILES -> SidebarDestination.Profiles
-    Routes.LAN_SHARE, Routes.RUNTIME, Routes.PROVIDERS -> SidebarDestination.Tools
-    Routes.DNS_QUERY, Routes.DNS_SETTINGS -> sharedRouteOrigin
+    Routes.LAN_SHARE, Routes.DNS_QUERY, Routes.RUNTIME, Routes.PROVIDERS -> SidebarDestination.Tools
+    Routes.DNS_SETTINGS -> SidebarDestination.More
     Routes.OVERRIDE_SETTINGS -> if (sharedRouteOrigin == SidebarDestination.Profiles) SidebarDestination.Profiles else SidebarDestination.More
     Routes.VPN_SETTINGS, Routes.ACCESS_CONTROL,
     Routes.CLIENT_SETTINGS, Routes.APPEARANCE, Routes.GEO_RESOURCES, Routes.STORAGE, Routes.BACKUP -> SidebarDestination.More
@@ -164,7 +176,6 @@ fun ClashLightApp(
     val state by viewModel.state.collectAsState()
     val pendingDeepLink by viewModel.pendingDeepLink.collectAsState()
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
     val sheetController = remember { IosSheetOverlayController() }
@@ -178,6 +189,7 @@ fun ClashLightApp(
     var rulesSheetPushedProxyGroup by rememberSaveable { mutableStateOf<String?>(null) }
     var filesTargetProfile by remember { mutableStateOf<Profile?>(null) }
     var pendingExternalImport by remember { mutableStateOf<DeepLinkAction.OpenProfileImport?>(null) }
+    var sidebarTransitionTargetRoute by remember { mutableStateOf<String?>(null) }
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -189,68 +201,89 @@ fun ClashLightApp(
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onForeground()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
     val navigateTopLevelFromSidebar: (SidebarDestination) -> Unit = remember(navController) {
         { dest ->
             activePageSheet = null
             rulesSheetPushedProxyGroup = null
             returnToProfileCenter = false
+            val targetRoute = when (dest) {
+                SidebarDestination.Home,
+                SidebarDestination.Tools,
+                SidebarDestination.More,
+                -> Routes.MAIN
+                SidebarDestination.Proxies -> Routes.PROXIES
+                SidebarDestination.Rules -> Routes.RULES
+                SidebarDestination.Activity -> Routes.ACTIVITY
+                SidebarDestination.Profiles -> Routes.PROFILES
+                SidebarDestination.About -> Routes.ABOUT
+            }
+            val currentDestRoute = navController.currentDestination?.route
+            if (currentDestRoute != targetRoute) {
+                sidebarTransitionTargetRoute = targetRoute
+            }
             when (dest) {
                 SidebarDestination.Home -> {
                     selectedTab = MainTab.Home
                     sharedRouteOrigin = SidebarDestination.Home
-                    navController.popBackStack(Routes.MAIN, inclusive = false)
+                    if (currentDestRoute != Routes.MAIN) {
+                        navController.popBackStack(Routes.MAIN, inclusive = false)
+                    }
                 }
                 SidebarDestination.Tools -> {
                     selectedTab = MainTab.Tools
                     sharedRouteOrigin = SidebarDestination.Tools
-                    navController.popBackStack(Routes.MAIN, inclusive = false)
+                    if (currentDestRoute != Routes.MAIN) {
+                        navController.popBackStack(Routes.MAIN, inclusive = false)
+                    }
                 }
                 SidebarDestination.More -> {
                     selectedTab = MainTab.More
                     sharedRouteOrigin = SidebarDestination.More
-                    navController.popBackStack(Routes.MAIN, inclusive = false)
+                    if (currentDestRoute != Routes.MAIN) {
+                        navController.popBackStack(Routes.MAIN, inclusive = false)
+                    }
                 }
                 SidebarDestination.Proxies -> {
                     proxyFocusGroup = null
-                    navController.navigate(Routes.PROXIES) {
-                        popUpTo(Routes.MAIN) { inclusive = false }
-                        launchSingleTop = true
+                    if (currentDestRoute != Routes.PROXIES) {
+                        navController.navigate(Routes.PROXIES) {
+                            popUpTo(Routes.MAIN) { inclusive = false }
+                            launchSingleTop = true
+                        }
                     }
                 }
                 SidebarDestination.Rules -> {
-                    navController.navigate(Routes.RULES) {
-                        popUpTo(Routes.MAIN) { inclusive = false }
-                        launchSingleTop = true
+                    if (currentDestRoute != Routes.RULES) {
+                        navController.navigate(Routes.RULES) {
+                            popUpTo(Routes.MAIN) { inclusive = false }
+                            launchSingleTop = true
+                        }
                     }
                 }
                 SidebarDestination.Activity -> {
                     activityInitialTab = 0
-                    navController.navigate(Routes.ACTIVITY) {
-                        popUpTo(Routes.MAIN) { inclusive = false }
-                        launchSingleTop = true
+                    if (currentDestRoute != Routes.ACTIVITY) {
+                        navController.navigate(Routes.ACTIVITY) {
+                            popUpTo(Routes.MAIN) { inclusive = false }
+                            launchSingleTop = true
+                        }
                     }
                 }
                 SidebarDestination.Profiles -> {
                     sharedRouteOrigin = SidebarDestination.Profiles
-                    navController.navigate(Routes.PROFILES) {
-                        popUpTo(Routes.MAIN) { inclusive = false }
-                        launchSingleTop = true
+                    if (currentDestRoute != Routes.PROFILES) {
+                        navController.navigate(Routes.PROFILES) {
+                            popUpTo(Routes.MAIN) { inclusive = false }
+                            launchSingleTop = true
+                        }
                     }
                 }
                 SidebarDestination.About -> {
-                    navController.navigate(Routes.ABOUT) {
-                        popUpTo(Routes.MAIN) { inclusive = false }
-                        launchSingleTop = true
+                    if (currentDestRoute != Routes.ABOUT) {
+                        navController.navigate(Routes.ABOUT) {
+                            popUpTo(Routes.MAIN) { inclusive = false }
+                            launchSingleTop = true
+                        }
                     }
                 }
             }
@@ -275,6 +308,10 @@ fun ClashLightApp(
 
         val currentBackStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = currentBackStackEntry?.destination?.route
+
+        LaunchedEffect(currentRoute) {
+            sidebarTransitionTargetRoute = null
+        }
 
         // Restore Configuration Center sheet when popping back from a route pushed out of it (Files / Overrides)
         LaunchedEffect(currentRoute, returnToProfileCenter) {
@@ -369,40 +406,64 @@ fun ClashLightApp(
                             .clipToBounds()
                             .zIndex(0f),
                     ) {
+                        val latestIsTabletLandscape by rememberUpdatedState(adaptiveLayout.isTabletLandscape)
+                        val isTopLevelCrossfade: (from: String?, to: String?) -> Boolean = { from, to ->
+                            latestIsTabletLandscape && (
+                                (from in TOP_LEVEL_ROUTES && to in TOP_LEVEL_ROUTES) ||
+                                    (to != null && to == sidebarTransitionTargetRoute && to in TOP_LEVEL_ROUTES)
+                                )
+                        }
+
                         CompositionLocalProvider(LocalIosSheetController provides sheetController) {
                             NavHost(
                                 navController = navController,
                                 startDestination = Routes.MAIN,
                                 modifier = Modifier.fillMaxSize(),
                                 enterTransition = {
-                                    slideInHorizontally(
-                                        initialOffsetX = { it },
-                                        animationSpec = IosMotion.navigationPushTween(),
-                                    )
+                                    if (isTopLevelCrossfade(initialState.destination.route, targetState.destination.route)) {
+                                        fadeIn(animationSpec = IosMotion.topLevelCrossfadeTween())
+                                    } else {
+                                        slideInHorizontally(
+                                            initialOffsetX = { it },
+                                            animationSpec = IosMotion.navigationPushTween(),
+                                        )
+                                    }
                                 },
                                 exitTransition = {
-                                    slideOutHorizontally(
-                                        targetOffsetX = { -it / 4 },
-                                        animationSpec = IosMotion.navigationPushTween(),
-                                    ) + fadeOut(
-                                        animationSpec = IosMotion.navigationPushTween(),
-                                        targetAlpha = IosMotion.NavigationParallaxDimAlpha,
-                                    )
+                                    if (isTopLevelCrossfade(initialState.destination.route, targetState.destination.route)) {
+                                        fadeOut(animationSpec = IosMotion.topLevelCrossfadeTween())
+                                    } else {
+                                        slideOutHorizontally(
+                                            targetOffsetX = { -it / 4 },
+                                            animationSpec = IosMotion.navigationPushTween(),
+                                        ) + fadeOut(
+                                            animationSpec = IosMotion.navigationPushTween(),
+                                            targetAlpha = IosMotion.NavigationParallaxDimAlpha,
+                                        )
+                                    }
                                 },
                                 popEnterTransition = {
-                                    slideInHorizontally(
-                                        initialOffsetX = { -it / 4 },
-                                        animationSpec = IosMotion.navigationPushTween(),
-                                    ) + fadeIn(
-                                        animationSpec = IosMotion.navigationPushTween(),
-                                        initialAlpha = IosMotion.NavigationParallaxDimAlpha,
-                                    )
+                                    if (isTopLevelCrossfade(initialState.destination.route, targetState.destination.route)) {
+                                        fadeIn(animationSpec = IosMotion.topLevelCrossfadeTween())
+                                    } else {
+                                        slideInHorizontally(
+                                            initialOffsetX = { -it / 4 },
+                                            animationSpec = IosMotion.navigationPushTween(),
+                                        ) + fadeIn(
+                                            animationSpec = IosMotion.navigationPushTween(),
+                                            initialAlpha = IosMotion.NavigationParallaxDimAlpha,
+                                        )
+                                    }
                                 },
                                 popExitTransition = {
-                                    slideOutHorizontally(
-                                        targetOffsetX = { it },
-                                        animationSpec = IosMotion.navigationPushTween(),
-                                    )
+                                    if (isTopLevelCrossfade(initialState.destination.route, targetState.destination.route)) {
+                                        fadeOut(animationSpec = IosMotion.topLevelCrossfadeTween())
+                                    } else {
+                                        slideOutHorizontally(
+                                            targetOffsetX = { it },
+                                            animationSpec = IosMotion.navigationPushTween(),
+                                        )
+                                    }
                                 },
                             ) {
                                 composable(Routes.MAIN) {
@@ -411,7 +472,11 @@ fun ClashLightApp(
                                         selectedTab = MainTab.Home
                                     }
 
-                                    Box(modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(palette.canvas),
+                                    ) {
                                         Crossfade(
                                             targetState = selectedTab,
                                             animationSpec = IosMotion.tabCrossfadeTween(),
@@ -473,10 +538,6 @@ fun ClashLightApp(
                                                     onOpenDnsQuery = {
                                                         sharedRouteOrigin = SidebarDestination.Tools
                                                         navController.navigate(Routes.DNS_QUERY)
-                                                    },
-                                                    onOpenDnsSettings = {
-                                                        sharedRouteOrigin = SidebarDestination.Tools
-                                                        navController.navigate(Routes.DNS_SETTINGS)
                                                     },
                                                     onOpenRuntime = {
                                                         sharedRouteOrigin = SidebarDestination.Tools
@@ -598,6 +659,7 @@ fun ClashLightApp(
                                             sharedRouteOrigin = SidebarDestination.Profiles
                                             navController.navigate(Routes.OVERRIDE_SETTINGS)
                                         },
+                                        onEnsureNodeCounts = viewModel::refreshProfileNodeCounts,
                                         pendingExternalImport = pendingExternalImport,
                                         onConsumeExternalImport = { pendingExternalImport = null },
                                     )
@@ -614,6 +676,7 @@ fun ClashLightApp(
                                 composable(Routes.ACTIVITY) {
                                     ActivityScreen(
                                         state = state,
+                                        liveLogsFlow = viewModel.liveLogs,
                                         initialTab = activityInitialTab,
                                         onBack = if (adaptiveLayout.isTabletLandscape) null else ({ navController.popBackStack() }),
                                         onRefreshConnections = viewModel::refreshConnections,
@@ -629,6 +692,7 @@ fun ClashLightApp(
                                         },
                                         onSelectLogSeverityFilter = viewModel::setLogSeverityFilter,
                                         onSelectKernelLogLevel = viewModel::setKernelLogLevel,
+                                        onEnsureLogsLoaded = viewModel::ensurePersistedLogsLoaded,
                                         onStartLogs = viewModel::startLogSubscription,
                                         onStopLogs = viewModel::stopLogSubscription,
                                         onClearLogs = viewModel::clearLiveLogs,
@@ -681,7 +745,6 @@ fun ClashLightApp(
                                     DnsSettingsScreen(
                                         state = state,
                                         onBack = { navController.popBackStack() },
-                                        onOpenDnsQuery = { navController.navigate(Routes.DNS_QUERY) },
                                         onSaveOverride = viewModel::savePersistOverride,
                                     )
                                 }
@@ -830,6 +893,7 @@ fun ClashLightApp(
                                             activePageSheet = null
                                             navController.navigate(Routes.OVERRIDE_SETTINGS)
                                         },
+                                        onEnsureNodeCounts = viewModel::refreshProfileNodeCounts,
                                         pendingExternalImport = pendingExternalImport,
                                         onConsumeExternalImport = { pendingExternalImport = null },
                                         showSheetGrabber = true,
@@ -965,6 +1029,8 @@ private fun IosPageSheetHost(
 ) {
     val palette = LocalClashPalette.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
     val revealProgress = remember { Animatable(0f) }
@@ -977,6 +1043,19 @@ private fun IosPageSheetHost(
     val flingDismissVelocityPx = with(density) { 950.dp.toPx() }
     val maxUpwardOverdragPx = with(density) { 20.dp.toPx() }
 
+    val imeInsets = WindowInsets.ime
+    val isImeVisible by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+    val latestIsImeVisible by rememberUpdatedState(isImeVisible)
+
+    val hideKeyboard: () -> Unit = remember(focusManager, keyboardController) {
+        {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
+
     LaunchedEffect(visible) {
         if (visible) {
             isMounted = true
@@ -988,6 +1067,7 @@ private fun IosPageSheetHost(
             )
         } else if (isMounted) {
             isDismissing = true
+            hideKeyboard()
             revealProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = IosMotion.ProfileCenterDismissTween(),
@@ -1001,6 +1081,7 @@ private fun IosPageSheetHost(
     fun requestAnimatedDismiss() {
         if (!visible || isDismissing) return
         isDismissing = true
+        hideKeyboard()
         scope.launch {
             revealProgress.animateTo(
                 targetValue = 0f,
@@ -1043,6 +1124,7 @@ private fun IosPageSheetHost(
             val threshold = minOf(sheetHeightPx * 0.22f, minDismissDragPx)
             if (dragOffsetPx.value > threshold || velocity > flingDismissVelocityPx) {
                 isDismissing = true
+                hideKeyboard()
                 scope.launch {
                     dragOffsetPx.animateTo(
                         targetValue = sheetHeightPx,
@@ -1077,7 +1159,13 @@ private fun IosPageSheetHost(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = ::requestAnimatedDismiss,
+                onClick = {
+                    if (latestIsImeVisible) {
+                        hideKeyboard()
+                    } else {
+                        requestAnimatedDismiss()
+                    }
+                },
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {

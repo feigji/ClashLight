@@ -24,11 +24,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.mandatorySystemGestures
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -59,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -79,6 +81,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -480,6 +484,10 @@ class IosSheetOverlayController {
     internal fun remove(id: String) {
         entries.removeAll { it.id == id }
     }
+
+    internal fun hasOtherSheets(id: String): Boolean = entries.any { it.id != id }
+
+    internal fun isTopSheet(id: String): Boolean = entries.lastOrNull()?.id == id
 }
 
 val LocalIosSheetController = compositionLocalOf<IosSheetOverlayController?> { null }
@@ -541,6 +549,8 @@ fun IosModalSheet(
     val renderSheet: @Composable () -> Unit = remember {
         {
             IosSheetSurfaceContent(
+                sheetId = sheetId,
+                controller = controller,
                 title = latestTitle,
                 cancelText = latestCancelText,
                 confirmText = latestConfirmText,
@@ -564,6 +574,8 @@ fun IosModalSheet(
 
 @Composable
 private fun IosSheetSurfaceContent(
+    sheetId: String,
+    controller: IosSheetOverlayController?,
     title: String,
     cancelText: String,
     confirmText: String?,
@@ -574,6 +586,8 @@ private fun IosSheetSurfaceContent(
 ) {
     val palette = LocalClashPalette.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
     val revealProgress = remember { Animatable(0f) }
@@ -585,6 +599,30 @@ private fun IosSheetSurfaceContent(
     val flingDismissVelocityPx = with(density) { 900.dp.toPx() }
     val maxUpwardOverdragPx = with(density) { 20.dp.toPx() }
 
+    val imeInsets = WindowInsets.ime
+    val isImeVisible by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+    val latestIsImeVisible by rememberUpdatedState(isImeVisible)
+
+    val hideKeyboard: () -> Unit = remember(focusManager, keyboardController) {
+        {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
+
+    // Hide keyboard on dispose only when no other sheet remains in the stack
+    // so closing an upper stacked sheet never clears focus on the sheet underneath.
+    DisposableEffect(controller, sheetId) {
+        onDispose {
+            val shouldHide = controller == null || !controller.hasOtherSheets(sheetId)
+            if (shouldHide) {
+                hideKeyboard()
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         revealProgress.animateTo(
             targetValue = 1f,
@@ -594,10 +632,13 @@ private fun IosSheetSurfaceContent(
 
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
-    val requestDismiss: ((() -> Unit)?) -> Unit = remember {
+    val requestDismiss: ((() -> Unit)?) -> Unit = remember(controller, sheetId) {
         { afterDismiss ->
             if (!isDismissing) {
                 isDismissing = true
+                if (controller == null || !controller.hasOtherSheets(sheetId) || latestIsImeVisible) {
+                    hideKeyboard()
+                }
                 scope.launch {
                     revealProgress.animateTo(
                         targetValue = 0f,
@@ -638,6 +679,9 @@ private fun IosSheetSurfaceContent(
             val threshold = minOf(sheetHeightPx * 0.24f, minDismissDragPx)
             if (dragOffsetPx.value > threshold || velocity > flingDismissVelocityPx) {
                 isDismissing = true
+                if (controller == null || !controller.hasOtherSheets(sheetId) || latestIsImeVisible) {
+                    hideKeyboard()
+                }
                 scope.launch {
                     dragOffsetPx.animateTo(
                         targetValue = sheetHeightPx,
@@ -657,6 +701,10 @@ private fun IosSheetSurfaceContent(
         },
     )
 
+    val safeAreaInsets = WindowInsets.navigationBars
+        .union(WindowInsets.mandatorySystemGestures)
+        .union(WindowInsets.displayCutout)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -668,7 +716,13 @@ private fun IosSheetSurfaceContent(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { requestDismiss(null) },
+                onClick = {
+                    if (latestIsImeVisible) {
+                        hideKeyboard()
+                    } else {
+                        requestDismiss(null)
+                    }
+                },
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -677,7 +731,7 @@ private fun IosSheetSurfaceContent(
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(top = 24.dp)
-                .imePadding()
+                .windowInsetsPadding(WindowInsets.ime.only(WindowInsetsSides.Bottom))
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
                 .graphicsLayer {
                     val baseSlide = (1f - revealProgress.value) * sheetHeightPx
@@ -696,10 +750,13 @@ private fun IosSheetSurfaceContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(
-                        WindowInsets.navigationBars
-                            .union(WindowInsets.mandatorySystemGestures)
-                            .union(WindowInsets.displayCutout)
-                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                        safeAreaInsets
+                            .only(WindowInsetsSides.Horizontal)
+                            .union(
+                                safeAreaInsets
+                                    .exclude(WindowInsets.ime)
+                                    .only(WindowInsetsSides.Bottom),
+                            ),
                     ),
             ) {
                 // Draggable grabber + Apple sheet navigation header

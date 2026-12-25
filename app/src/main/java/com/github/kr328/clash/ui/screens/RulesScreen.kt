@@ -16,16 +16,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -321,7 +325,10 @@ fun RulesScreen(
 
                     if (debouncedQuery.isNotEmpty()) {
                         // Live Search Results (ClashRulesSystemList.swift:109-145: cap 50 rows)
-                        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        val navBarBottom = WindowInsets.navigationBars
+                            .exclude(WindowInsets.ime)
+                            .asPaddingValues()
+                            .calculateBottomPadding()
                         IosBounceLazyColumn(
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp + navBarBottom),
@@ -612,7 +619,11 @@ fun RulesScreen(
 
                                     Spacer(
                                         modifier = Modifier
-                                            .navigationBarsPadding()
+                                            .windowInsetsPadding(
+                                                WindowInsets.navigationBars
+                                                    .exclude(WindowInsets.ime)
+                                                    .only(WindowInsetsSides.Bottom),
+                                            )
                                             .height(104.dp),
                                     )
                                 }
@@ -626,7 +637,11 @@ fun RulesScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .navigationBarsPadding()
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBars
+                                .exclude(WindowInsets.ime)
+                                .only(WindowInsetsSides.Bottom),
+                        )
                         .padding(horizontal = layout.horizontalPadding, vertical = 14.dp),
                 ) {
                     ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {

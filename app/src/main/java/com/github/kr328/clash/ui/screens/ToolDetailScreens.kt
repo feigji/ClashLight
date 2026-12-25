@@ -109,15 +109,20 @@ import com.github.kr328.clash.ui.state.ClashViewModel
 import com.github.kr328.clash.ui.state.CoreConnectionItem
 import com.github.kr328.clash.ui.state.CoreRequestHistoryItem
 import com.github.kr328.clash.ui.state.LiveTrafficState
+import com.github.kr328.clash.ui.state.LogEntry
 import com.github.kr328.clash.ui.state.LogRedactor
 import com.github.kr328.clash.ui.state.LogRetention
 import com.github.kr328.clash.ui.state.LogSeverityFilter
 import com.github.kr328.clash.ui.state.TrafficFormat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -159,12 +164,15 @@ fun LanShareScreen(
     var showCustomBindDialog by remember { mutableStateOf(false) }
     var showAuthDialog by remember { mutableStateOf(false) }
 
-    // Periodically refresh local interface addresses while open (ProxyShareView.swift:208-213)
-    LaunchedEffect(Unit) {
-        onRefresh()
-        while (true) {
-            delay(3000L)
-            onRefresh()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Periodically refresh local interface addresses while open & in STARTED lifecycle
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                onRefresh()
+                delay(3000L)
+            }
         }
     }
 
@@ -647,6 +655,7 @@ private fun matchesSeverityFilter(level: LogMessage.Level, filter: LogSeverityFi
 @Composable
 fun ActivityScreen(
     state: ClashUiState,
+    liveLogsFlow: StateFlow<List<LogEntry>>,
     initialTab: Int = 0,
     onBack: (() -> Unit)?,
     onRefreshConnections: () -> Unit,
@@ -658,6 +667,7 @@ fun ActivityScreen(
     onSelectLogRetention: (LogRetention) -> Unit,
     onSelectLogSeverityFilter: (LogSeverityFilter) -> Unit,
     onSelectKernelLogLevel: (LogMessage.Level?) -> Unit,
+    onEnsureLogsLoaded: () -> Unit,
     onStartLogs: () -> Unit,
     onStopLogs: () -> Unit,
     onClearLogs: () -> Unit,
@@ -666,6 +676,8 @@ fun ActivityScreen(
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val liveLogs by liveLogsFlow.collectAsState()
     var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var connectionSort by rememberSaveable { mutableStateOf(ActivityConnectionSort.Recent) }
@@ -690,20 +702,25 @@ fun ActivityScreen(
         }
     }
 
-    // Poll live connections & requests whenever tunnel is running (matches iOS ConnectionsModel)
-    LaunchedEffect(selectedTab, state.isRunning) {
+    // Poll live connections & requests only while STARTED and tunnel is running (no background accumulation)
+    LaunchedEffect(lifecycleOwner, selectedTab, state.isRunning) {
         if ((selectedTab == 0 || selectedTab == 1) && state.isRunning) {
-            while (true) {
-                onRefreshConnections()
-                delay(1200L)
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) {
+                    onRefreshConnections()
+                    delay(1200L)
+                }
             }
         }
     }
 
-    // Ensure live core logs are subscribed while viewing Logs tab & recording is enabled
+    // Ensure bounded persisted logs are loaded & live logs subscribed while viewing Logs tab & recording is enabled
     DisposableEffect(selectedTab, state.logRecordingEnabled, state.isRunning) {
-        if (selectedTab == 2 && state.logRecordingEnabled && state.isRunning) {
-            onStartLogs()
+        if (selectedTab == 2 && state.logRecordingEnabled) {
+            onEnsureLogsLoaded()
+            if (state.isRunning) {
+                onStartLogs()
+            }
         }
         onDispose {
             if (!state.logRecordingEnabled) {
@@ -756,9 +773,10 @@ fun ActivityScreen(
         }
     }
 
-    val filteredLogs = remember(state.liveLogs, searchQuery, state.logSeverityFilter) {
+    val filteredLogs = remember(liveLogs, searchQuery, state.logSeverityFilter) {
         val q = searchQuery.trim()
-        state.liveLogs.asReversed().filter { log ->
+        liveLogs.asReversed().filter { entry ->
+            val log = entry.message
             matchesSeverityFilter(log.level, state.logSeverityFilter) &&
                 (q.isEmpty() || log.message.contains(q, ignoreCase = true) || log.level.name.contains(q, ignoreCase = true))
         }
@@ -769,7 +787,8 @@ fun ActivityScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas),
+            .background(palette.canvas)
+            .imePadding(),
     ) {
         ClashTopBar(
             title = "活动",
@@ -849,7 +868,7 @@ fun ActivityScreen(
                                 Box(modifier = Modifier.width(0.5.dp).height(16.dp).background(palette.divider))
                                 IosIconTapButton(
                                     onClick = { showExportSheet = true },
-                                    enabled = state.liveLogs.isNotEmpty() || state.connections.isNotEmpty() || state.requestHistory.isNotEmpty(),
+                                    enabled = liveLogs.isNotEmpty() || state.connections.isNotEmpty() || state.requestHistory.isNotEmpty(),
                                     size = 34.dp,
                                 ) {
                                     Icon(
@@ -1153,9 +1172,9 @@ fun ActivityScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        items(filteredLogs) { log ->
+                        items(filteredLogs, key = { it.id }) { entry ->
                             ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
-                                LogLineItem(log = log)
+                                LogLineItem(log = entry.message)
                             }
                         }
                     }

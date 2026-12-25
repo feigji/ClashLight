@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Memory
@@ -42,7 +41,6 @@ fun ToolsScreen(
     onOpenActivity: () -> Unit,
     onOpenLanShare: () -> Unit,
     onOpenDnsQuery: () -> Unit,
-    onOpenDnsSettings: () -> Unit,
     onOpenRuntime: () -> Unit,
     onOpenProviders: () -> Unit,
 ) {
@@ -99,15 +97,6 @@ fun ToolsScreen(
                             title = "DNS 查询",
                             subtitle = "域名解析诊断与清空 DNS 缓存",
                             onClick = onOpenDnsQuery,
-                        )
-                        ClashRowDivider()
-                        ClashGroupedRow(
-                            icon = Icons.Rounded.Dns,
-                            iconColor = ClashColors.BadgeBlue,
-                            title = "DNS 设置",
-                            subtitle = "上游服务器、Fake-IP 与本地 Hosts 覆写",
-                            trailingText = if (state.persistOverride.dns.enable == true) "已自定义" else "跟随配置",
-                            onClick = onOpenDnsSettings,
                         )
                     }
 

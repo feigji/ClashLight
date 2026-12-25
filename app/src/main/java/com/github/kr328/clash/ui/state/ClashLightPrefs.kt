@@ -120,7 +120,7 @@ class ClashLightPrefs(context: Context) {
         }
 
     companion object {
-        const val DEFAULT_DELAY_TEST_URL = "http://www.gstatic.com/generate_204"
+        const val DEFAULT_DELAY_TEST_URL = "https://www.gstatic.com/generate_204"
         private const val KEY_ACCENT = "accent"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_PURE_BLACK = "pure_black_dark"
