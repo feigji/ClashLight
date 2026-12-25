@@ -1176,7 +1176,7 @@ private fun IosToggleRow(
 }
 
 /**
- * Pure Compose iOS-style Profile Files browser (replaces legacy Material FilesActivity).
+ * Pure Compose iOS-style Profile Files browser.
  */
 @Composable
 fun ProfileFilesScreen(

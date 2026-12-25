@@ -54,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -484,6 +485,14 @@ class IosSheetOverlayController {
 val LocalIosSheetController = compositionLocalOf<IosSheetOverlayController?> { null }
 
 /**
+ * Animated dismiss trigger provided to content rendered inside [IosModalSheet].
+ * Invoking it plays the 360ms [IosMotion.ProfileCenterDismissTween] exit animation,
+ * then runs `onDismiss`, and finally invokes the optional `afterDismiss` callback.
+ * Repeated calls while dismissing are ignored.
+ */
+val LocalIosSheetDismiss = compositionLocalOf<(((() -> Unit)?) -> Unit)?> { null }
+
+/**
  * Renders all registered full-width Apple bottom sheets strictly within the main content area.
  */
 @Composable
@@ -583,21 +592,26 @@ private fun IosSheetSurfaceContent(
         )
     }
 
-    fun requestDismiss(afterDismiss: (() -> Unit)? = null) {
-        if (isDismissing) return
-        isDismissing = true
-        scope.launch {
-            revealProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = IosMotion.ProfileCenterDismissTween(),
-            )
-            onDismiss()
-            afterDismiss?.invoke()
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+
+    val requestDismiss: ((() -> Unit)?) -> Unit = remember {
+        { afterDismiss ->
+            if (!isDismissing) {
+                isDismissing = true
+                scope.launch {
+                    revealProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = IosMotion.ProfileCenterDismissTween(),
+                    )
+                    latestOnDismiss()
+                    afterDismiss?.invoke()
+                }
+            }
         }
     }
 
     BackHandler(enabled = !isDismissing) {
-        requestDismiss()
+        requestDismiss(null)
     }
 
     val dragState = rememberDraggableState { delta ->
@@ -627,7 +641,7 @@ private fun IosSheetSurfaceContent(
                         initialVelocity = velocity.coerceAtLeast(0f),
                         animationSpec = IosMotion.ProfileCenterDismissTween(),
                     )
-                    onDismiss()
+                    latestOnDismiss()
                 }
             } else {
                 scope.launch {
@@ -651,7 +665,7 @@ private fun IosSheetSurfaceContent(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { requestDismiss() },
+                onClick = { requestDismiss(null) },
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -718,7 +732,7 @@ private fun IosSheetSurfaceContent(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
                                 .clip(RoundedCornerShape(8.dp))
-                                .iosPressScaleClickable(pressedScale = 0.92f) { requestDismiss() }
+                                .iosPressScaleClickable(pressedScale = 0.92f) { requestDismiss(null) }
                                 .padding(horizontal = 4.dp, vertical = 6.dp),
                         )
 
@@ -744,7 +758,7 @@ private fun IosSheetSurfaceContent(
                                     .align(Alignment.CenterEnd)
                                     .clip(RoundedCornerShape(8.dp))
                                     .iosPressScaleClickable(
-                                        enabled = confirmEnabled,
+                                        enabled = confirmEnabled && !isDismissing,
                                         pressedScale = 0.92f,
                                         onClick = onConfirm,
                                     )
@@ -756,15 +770,19 @@ private fun IosSheetSurfaceContent(
 
                 HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
-                    content = content,
-                )
+                CompositionLocalProvider(
+                    LocalIosSheetDismiss provides requestDismiss,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                        content = content,
+                    )
+                }
             }
         }
     }
@@ -796,6 +814,7 @@ fun IosOptionSheet(
         cancelText = cancelText,
         onDismiss = onDismiss,
     ) {
+        val dismissSheet = LocalIosSheetDismiss.current
         if (!subtitle.isNullOrBlank()) {
             Text(
                 text = subtitle,
@@ -817,8 +836,12 @@ fun IosOptionSheet(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 52.dp)
                         .iosRowClickable {
-                            onDismiss()
-                            item.onClick()
+                            if (dismissSheet != null) {
+                                dismissSheet { item.onClick() }
+                            } else {
+                                onDismiss()
+                                item.onClick()
+                            }
                         }
                         .padding(horizontal = 16.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -890,6 +913,7 @@ fun IosConfirmSheet(
         cancelText = cancelText,
         onDismiss = onDismiss,
     ) {
+        val dismissSheet = LocalIosSheetDismiss.current
         ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
             Text(
                 text = message,
@@ -905,8 +929,12 @@ fun IosConfirmSheet(
             text = confirmText,
             containerColor = if (isDestructive) ClashColors.StatusRed else palette.accent,
             onClick = {
-                onDismiss()
-                onConfirm()
+                if (dismissSheet != null) {
+                    dismissSheet { onConfirm() }
+                } else {
+                    onDismiss()
+                    onConfirm()
+                }
             },
         )
     }

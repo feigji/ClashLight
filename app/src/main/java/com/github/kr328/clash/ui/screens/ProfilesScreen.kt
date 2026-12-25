@@ -81,6 +81,7 @@ import com.github.kr328.clash.ui.components.IosModalSheet
 import com.github.kr328.clash.ui.components.IosOptionItem
 import com.github.kr328.clash.ui.components.IosOptionSheet
 import com.github.kr328.clash.ui.components.LatencySpinningArc
+import com.github.kr328.clash.ui.components.LocalIosSheetDismiss
 import com.github.kr328.clash.ui.components.iosPressScaleClickable
 import com.github.kr328.clash.ui.components.iosRowClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
@@ -652,6 +653,16 @@ fun ProfilesScreen(
             cancelText = "完成",
             onDismiss = { inspectTarget = null },
         ) {
+            val dismissSheet = LocalIosSheetDismiss.current
+            fun dismissAndThen(action: () -> Unit) {
+                if (dismissSheet != null) {
+                    dismissSheet(action)
+                } else {
+                    inspectTarget = null
+                    action()
+                }
+            }
+
             if (target.total > 0L) {
                 val used = (target.upload + target.download).coerceAtLeast(0L)
                 val expireStr = if (target.expire > 0L) " · 到期 ${formatExpireDate(target.expire)}" else ""
@@ -678,10 +689,7 @@ fun ProfilesScreen(
                         icon = Icons.Rounded.Refresh,
                         label = "立即更新订阅",
                         tint = palette.accent,
-                        onClick = {
-                            inspectTarget = null
-                            onUpdateProfile(target)
-                        },
+                        onClick = { dismissAndThen { onUpdateProfile(target) } },
                     )
                     HorizontalDivider(modifier = Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = palette.divider)
                 }
@@ -689,20 +697,14 @@ fun ProfilesScreen(
                     icon = Icons.Rounded.Edit,
                     label = "编辑名称、链接与更新周期",
                     tint = palette.textPrimary,
-                    onClick = {
-                        inspectTarget = null
-                        editTarget = target
-                    },
+                    onClick = { dismissAndThen { editTarget = target } },
                 )
                 HorizontalDivider(modifier = Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = palette.divider)
                 DetailActionRow(
                     icon = Icons.Rounded.FolderOpen,
                     label = "查看配置文件",
                     tint = palette.textPrimary,
-                    onClick = {
-                        inspectTarget = null
-                        onOpenFiles(target)
-                    },
+                    onClick = { dismissAndThen { onOpenFiles(target) } },
                 )
                 if (target.source.isNotBlank()) {
                     HorizontalDivider(modifier = Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = palette.divider)
@@ -710,10 +712,7 @@ fun ProfilesScreen(
                         icon = Icons.Rounded.ContentCopy,
                         label = "复制订阅链接",
                         tint = palette.textPrimary,
-                        onClick = {
-                            clipboard.setText(AnnotatedString(target.source))
-                            inspectTarget = null
-                        },
+                        onClick = { dismissAndThen { clipboard.setText(AnnotatedString(target.source)) } },
                     )
                 }
                 HorizontalDivider(modifier = Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = palette.divider)
@@ -721,10 +720,7 @@ fun ProfilesScreen(
                     icon = Icons.Rounded.ContentCopy,
                     label = "克隆配置",
                     tint = palette.textPrimary,
-                    onClick = {
-                        inspectTarget = null
-                        onCloneProfile(target)
-                    },
+                    onClick = { dismissAndThen { onCloneProfile(target) } },
                 )
             }
 
@@ -733,10 +729,7 @@ fun ProfilesScreen(
                     icon = Icons.Rounded.DeleteOutline,
                     label = "删除配置",
                     tint = ClashColors.StatusRed,
-                    onClick = {
-                        inspectTarget = null
-                        deleteConfirmTarget = target
-                    },
+                    onClick = { dismissAndThen { deleteConfirmTarget = target } },
                 )
             }
         }
