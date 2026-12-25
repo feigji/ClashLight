@@ -1,6 +1,9 @@
 package com.github.kr328.clash.ui.screens
 
+import android.net.Uri
 import android.os.Debug
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,12 +32,15 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -94,6 +100,7 @@ import com.github.kr328.clash.ui.state.ClashUiState
 import com.github.kr328.clash.ui.state.CoreConnectionItem
 import com.github.kr328.clash.ui.state.CoreRequestHistoryItem
 import com.github.kr328.clash.ui.state.LiveTrafficState
+import com.github.kr328.clash.ui.state.LogRedactor
 import com.github.kr328.clash.ui.state.TrafficFormat
 import kotlinx.coroutines.flow.StateFlow
 import com.github.kr328.clash.ui.theme.ClashColors
@@ -670,18 +677,30 @@ fun ActivityScreen(
     onCloseConnection: (String) -> Unit,
     onCloseAllConnections: () -> Unit,
     onClearRequestHistory: () -> Unit,
+    onToggleActivityRecording: (Boolean) -> Unit,
     onStartLogs: () -> Unit,
     onStopLogs: () -> Unit,
     onClearLogs: () -> Unit,
+    onExportLogsToUri: (Uri) -> Unit,
+    onShareLogs: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
     var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showExportSheet by remember { mutableStateOf(false) }
 
-    // Poll live connections while on Connections (0) or Requests (1) lens to keep active + closed history fresh
-    LaunchedEffect(selectedTab, state.isRunning) {
-        if ((selectedTab == 0 || selectedTab == 1) && state.isRunning) {
+    val saveLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri != null) {
+            onExportLogsToUri(uri)
+        }
+    }
+
+    // Poll live connections ONLY when activity recording is enabled and VPN is running
+    LaunchedEffect(selectedTab, state.isRunning, state.activityRecordingEnabled) {
+        if ((selectedTab == 0 || selectedTab == 1) && state.isRunning && state.activityRecordingEnabled) {
             while (true) {
                 onRefreshConnections()
                 delay(1200L)
@@ -747,6 +766,9 @@ fun ActivityScreen(
                         IosCircleIconButton(onClick = onRefreshConnections) {
                             Icon(Icons.Rounded.Refresh, "刷新连接", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
                         }
+                        IosCircleIconButton(onClick = { showExportSheet = true }) {
+                            Icon(Icons.Rounded.IosShare, "导出脱敏日志", tint = palette.accent, modifier = Modifier.size(18.dp))
+                        }
                         if (state.connections.isNotEmpty()) {
                             IosCircleIconButton(onClick = onCloseAllConnections) {
                                 Icon(Icons.Rounded.DeleteSweep, "关闭全部连接", tint = ClashColors.StatusRed, modifier = Modifier.size(18.dp))
@@ -757,6 +779,9 @@ fun ActivityScreen(
                         IosCircleIconButton(onClick = onRefreshConnections) {
                             Icon(Icons.Rounded.Refresh, "刷新请求", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
                         }
+                        IosCircleIconButton(onClick = { showExportSheet = true }) {
+                            Icon(Icons.Rounded.IosShare, "导出脱敏日志", tint = palette.accent, modifier = Modifier.size(18.dp))
+                        }
                         if (state.requestHistory.isNotEmpty()) {
                             IosCircleIconButton(onClick = onClearRequestHistory) {
                                 Icon(Icons.Rounded.DeleteSweep, "清空请求历史", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
@@ -764,6 +789,9 @@ fun ActivityScreen(
                         }
                     }
                     else -> {
+                        IosCircleIconButton(onClick = { showExportSheet = true }) {
+                            Icon(Icons.Rounded.IosShare, "导出脱敏日志", tint = palette.accent, modifier = Modifier.size(18.dp))
+                        }
                         IosCircleIconButton(onClick = onClearLogs) {
                             Icon(Icons.Rounded.DeleteSweep, "清空日志", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
                         }
@@ -838,7 +866,32 @@ fun ActivityScreen(
 
         when (selectedTab) {
             0 -> {
-                if (!state.isRunning) {
+                if (!state.activityRecordingEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text("活动记录已关闭", color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "已停止连接轮询与请求历史记录以节省电量与内存。需要排查连接时可随时开启。",
+                                color = palette.textSecondary,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 18.sp,
+                            )
+                            IosPrimaryButton(
+                                text = "开启活动记录",
+                                onClick = { onToggleActivityRecording(true) },
+                            )
+                        }
+                    }
+                } else if (!state.isRunning) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("启动连接后查看实时活动连接", color = palette.textSecondary, fontSize = 14.5.sp)
                     }
@@ -868,7 +921,32 @@ fun ActivityScreen(
                 }
             }
             1 -> {
-                if (filteredRequests.isEmpty()) {
+                if (!state.activityRecordingEnabled && filteredRequests.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text("活动记录已关闭", color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "开启活动记录后将通过连接快照差分追踪实时与已关闭请求。",
+                                color = palette.textSecondary,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 18.sp,
+                            )
+                            IosPrimaryButton(
+                                text = "开启活动记录",
+                                onClick = { onToggleActivityRecording(true) },
+                            )
+                        }
+                    }
+                } else if (filteredRequests.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -915,7 +993,11 @@ fun ActivityScreen(
                         item(key = "requests_snapshot_footer") {
                             ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
                                 Text(
-                                    text = "请求历史由内核活动连接快照差分生成（最多保留 300 条）；极短时连接在两次采样间隙结束时可能不被内核保留。",
+                                    text = if (state.activityRecordingEnabled) {
+                                        "请求历史由内核活动连接快照差分生成（最多保留 300 条）；极短时连接在两次采样间隙结束时可能不被内核保留。"
+                                    } else {
+                                        "活动记录已关闭，以上为关闭前保留的历史快照。"
+                                    },
                                     color = palette.textTertiary,
                                     fontSize = 11.5.sp,
                                     lineHeight = 16.sp,
@@ -930,11 +1012,23 @@ fun ActivityScreen(
             }
             else -> {
                 if (filteredLogs.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
-                            text = if (state.isRunning) "等待内核日志输出…" else "启动连接后将实时显示内核日志",
+                            text = when {
+                                state.persistOverride.logLevel == LogMessage.Level.Silent ->
+                                    "内核日志已设为关闭 (Silent)，可在「工具 → 内核日志级别」重新开启"
+                                state.isRunning -> "等待内核日志输出…"
+                                else -> "启动连接后将实时显示内核日志"
+                            },
                             color = palette.textSecondary,
                             fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp,
                         )
                     }
                 } else {
@@ -957,6 +1051,27 @@ fun ActivityScreen(
                 }
             }
         }
+    }
+
+    if (showExportSheet) {
+        IosActionSheet(
+            title = "导出脱敏日志（已自动隐藏订阅链接、令牌与凭证）",
+            items = listOf(
+                IosActionItem(
+                    title = "系统分享…",
+                    subtitle = "通过系统分享面板发送 .log 文件",
+                    icon = Icons.Rounded.Share,
+                    onClick = onShareLogs,
+                ),
+                IosActionItem(
+                    title = "保存到文件…",
+                    subtitle = "选择目录保存为 ${LogRedactor.suggestedFileName()}",
+                    icon = Icons.Rounded.Download,
+                    onClick = { saveLogLauncher.launch(LogRedactor.suggestedFileName()) },
+                ),
+            ),
+            onDismiss = { showExportSheet = false },
+        )
     }
 }
 

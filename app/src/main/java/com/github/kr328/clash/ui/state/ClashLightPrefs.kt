@@ -72,6 +72,13 @@ class ClashLightPrefs(context: Context) {
             sp.edit().putBoolean(KEY_CLOSE_ON_SWITCH, value).apply()
         }
 
+    /** Matches iOS ClashLogSettings.defaultRecording = false (ClashLogStore.swift:131-135). */
+    var activityRecordingEnabled: Boolean
+        get() = sp.getBoolean(KEY_ACTIVITY_RECORDING, false)
+        set(value) {
+            sp.edit().putBoolean(KEY_ACTIVITY_RECORDING, value).apply()
+        }
+
     companion object {
         const val DEFAULT_DELAY_TEST_URL = "http://www.gstatic.com/generate_204"
         private const val KEY_ACCENT = "accent"
@@ -81,5 +88,6 @@ class ClashLightPrefs(context: Context) {
         private const val KEY_PROXY_DENSITY = "proxy_row_density"
         private const val KEY_DELAY_TEST_URL = "delay_test_url"
         private const val KEY_CLOSE_ON_SWITCH = "close_connections_on_switch"
+        private const val KEY_ACTIVITY_RECORDING = "activity_recording_enabled"
     }
 }

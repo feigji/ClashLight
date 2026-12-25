@@ -25,6 +25,7 @@ var processors = []processor{
 	patchTun,
 	patchListeners,
 	patchProviders,
+	patchGlobalGroup,
 	validConfig,
 }
 
@@ -119,6 +120,111 @@ func patchProviders(cfg *config.RawConfig, profileDir string) error {
 		provider["path"] = profileDir + "/providers/" + path
 	})
 
+	return nil
+}
+
+func extractStringList(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, s := range v {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func patchGlobalGroup(cfg *config.RawConfig, _ string) error {
+	globalIdx := -1
+	for idx, mapping := range cfg.ProxyGroup {
+		if name, ok := mapping["name"].(string); ok && name == "GLOBAL" {
+			globalIdx = idx
+			break
+		}
+	}
+	if globalIdx < 0 {
+		// Mihomo config.go:981-993 auto-generates GLOBAL Selector with DIRECT, REJECT, all proxies, and all proxy-groups.
+		return nil
+	}
+
+	globalMap := cfg.ProxyGroup[globalIdx]
+	groupType, _ := globalMap["type"].(string)
+	if groupType != "" && !strings.EqualFold(groupType, "select") {
+		return nil
+	}
+
+	// Detect any group that directly or transitively references GLOBAL to avoid DAG cycles.
+	deps := make(map[string][]string, len(cfg.ProxyGroup))
+	for _, mapping := range cfg.ProxyGroup {
+		name, _ := mapping["name"].(string)
+		if name == "" || name == "GLOBAL" {
+			continue
+		}
+		deps[name] = extractStringList(mapping["proxies"])
+	}
+	var refsGlobal func(name string, visiting map[string]bool) bool
+	refsGlobal = func(name string, visiting map[string]bool) bool {
+		if name == "GLOBAL" {
+			return true
+		}
+		if visiting[name] {
+			return false
+		}
+		visiting[name] = true
+		for _, d := range deps[name] {
+			if refsGlobal(d, visiting) {
+				return true
+			}
+		}
+		return false
+	}
+
+	existing := extractStringList(globalMap["proxies"])
+	seen := make(map[string]struct{}, len(existing)+len(cfg.ProxyGroup)+2)
+	merged := make([]any, 0, len(existing)+len(cfg.ProxyGroup)+2)
+	appendUnique := func(name string) {
+		if name == "" || name == "GLOBAL" {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		merged = append(merged, name)
+	}
+
+	// Ensure all non-hidden user proxy groups and DIRECT are available in explicit GLOBAL selector.
+	for _, mapping := range cfg.ProxyGroup {
+		name, _ := mapping["name"].(string)
+		if name == "" || name == "GLOBAL" {
+			continue
+		}
+		if hidden, _ := mapping["hidden"].(bool); hidden {
+			continue
+		}
+		if refsGlobal(name, map[string]bool{}) {
+			continue
+		}
+		appendUnique(name)
+	}
+	appendUnique("DIRECT")
+	for _, name := range existing {
+		appendUnique(name)
+	}
+
+	globalMap["proxies"] = merged
 	return nil
 }
 

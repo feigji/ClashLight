@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,13 +105,14 @@ import kotlinx.coroutines.launch
 fun HomeScreen(
     state: ClashUiState,
     trafficState: StateFlow<LiveTrafficState>,
+    lanRefreshing: StateFlow<Boolean>,
     onToggleClash: () -> Unit,
     onSelectMode: (TunnelState.Mode) -> Unit,
     onOpenProfileCenter: () -> Unit,
     onOpenProxies: () -> Unit,
     onOpenRules: () -> Unit,
     onCheckEgressIp: () -> Unit,
-    onRefreshLanIp: () -> Unit,
+    onRefreshLanIp: (withFeedback: Boolean) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
@@ -118,7 +120,7 @@ fun HomeScreen(
     val isScrolling: () -> Boolean = remember(scrollState) { { scrollState.isScrollInProgress } }
 
     LaunchedEffect(Unit) {
-        onRefreshLanIp()
+        onRefreshLanIp(false)
     }
 
     val proxyPreviewNames = remember(state.proxyGroupNames, state.proxyGroups) {
@@ -255,7 +257,8 @@ fun HomeScreen(
                         LanIpCard(
                             lanIp = state.lanIp,
                             interfaceLabel = state.lanInterfaceLabel,
-                            onRefresh = onRefreshLanIp,
+                            lanRefreshing = lanRefreshing,
+                            onRefresh = { onRefreshLanIp(true) },
                         )
                     }
 
@@ -931,7 +934,7 @@ private fun ExternalIpCard(
                         }
                         if (egress.isChecking) {
                             Box(
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(ClashMetrics.MinimumHitTarget),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 LatencySpinningArc(size = 16.dp, color = palette.accent)
@@ -940,7 +943,7 @@ private fun ExternalIpCard(
                             IosIconTapButton(
                                 onClick = onRefresh,
                                 enabled = isRunning,
-                                size = 32.dp,
+                                size = ClashMetrics.MinimumHitTarget,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
@@ -981,9 +984,11 @@ private fun ExternalIpCard(
 private fun LanIpCard(
     lanIp: String?,
     interfaceLabel: String?,
+    lanRefreshing: StateFlow<Boolean>,
     onRefresh: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
+    val isRefreshing by lanRefreshing.collectAsState()
 
     ClashCard(cornerRadius = ClashMetrics.RadiusHomeCard) {
         Column(
@@ -995,7 +1000,7 @@ private fun LanIpCard(
                 title = "局域网 IP",
                 trailing = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (lanIp == null) {
+                        if (lanIp == null && !isRefreshing) {
                             Text(
                                 text = "未接入局域网",
                                 color = palette.textSecondary,
@@ -1003,16 +1008,25 @@ private fun LanIpCard(
                                 modifier = Modifier.padding(end = 6.dp),
                             )
                         }
-                        IosIconTapButton(
-                            onClick = onRefresh,
-                            size = 32.dp,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新局域网 IP",
-                                tint = palette.accent,
-                                modifier = Modifier.size(19.dp),
-                            )
+                        if (isRefreshing) {
+                            Box(
+                                modifier = Modifier.size(ClashMetrics.MinimumHitTarget),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LatencySpinningArc(size = 16.dp, color = palette.accent)
+                            }
+                        } else {
+                            IosIconTapButton(
+                                onClick = onRefresh,
+                                size = ClashMetrics.MinimumHitTarget,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "刷新局域网 IP",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
                         }
                     }
                 },
@@ -1027,10 +1041,10 @@ private fun LanIpCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = if (lanIp != null) {
-                    interfaceLabel?.let { "本设备 · $it" } ?: "本设备"
-                } else {
-                    "请连接 Wi-Fi 或开启个人热点"
+                text = when {
+                    isRefreshing -> "正在刷新局域网地址…"
+                    lanIp != null -> interfaceLabel?.let { "本设备 · $it" } ?: "本设备"
+                    else -> "请连接 Wi-Fi 或开启个人热点"
                 },
                 color = palette.textSecondary,
                 fontSize = 13.sp,

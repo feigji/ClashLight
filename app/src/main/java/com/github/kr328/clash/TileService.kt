@@ -121,7 +121,7 @@ class TileService : TileService() {
             tile.label = if (currentProfile.isEmpty()) "Clash Light" else currentProfile
         }
 
-        tile.icon = Icon.createWithResource(this, R.drawable.ic_logo_service)
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_status_cat)
         tile.updateTile()
     }
 

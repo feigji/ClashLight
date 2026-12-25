@@ -60,12 +60,21 @@ func QueryProxyGroupNames(excludeNotSelectable bool) []string {
 		return []string{}
 	}
 
-	global := tunnel.Proxies()["GLOBAL"].Adapter().(outboundgroup.ProxyGroup)
-	proxies := global.Providers()[0].Proxies()
+	globalProxy := tunnel.Proxies()["GLOBAL"]
+	if globalProxy == nil {
+		return []string{}
+	}
+	global, ok := globalProxy.Adapter().(outboundgroup.ProxyGroup)
+	if !ok {
+		return []string{}
+	}
+	proxies := global.Proxies()
 	result := make([]string, 0, len(proxies)+1)
+	seen := make(map[string]struct{}, len(proxies)+1)
 
 	if mode == tunnel.Global {
 		result = append(result, "GLOBAL")
+		seen["GLOBAL"] = struct{}{}
 	}
 
 	for _, p := range proxies {
@@ -74,12 +83,53 @@ func QueryProxyGroupNames(excludeNotSelectable bool) []string {
 				if g.Hidden() {
 					continue
 				}
-				result = append(result, p.Name())
+				name := p.Name()
+				if _, dup := seen[name]; dup {
+					continue
+				}
+				seen[name] = struct{}{}
+				result = append(result, name)
 			}
 		}
 	}
 
 	return result
+}
+
+func isBuiltinExitName(name string) bool {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "PASS-RULE", "COMPATIBLE":
+		return true
+	default:
+		return false
+	}
+}
+
+func orderGlobalDefaultProxies(proxies []*Proxy) []*Proxy {
+	groups := make([]*Proxy, 0, len(proxies))
+	direct := make([]*Proxy, 0, 1)
+	nodes := make([]*Proxy, 0, len(proxies))
+	otherBuiltins := make([]*Proxy, 0, 4)
+
+	for _, p := range proxies {
+		switch {
+		case p.IsGroup:
+			groups = append(groups, p)
+		case strings.EqualFold(p.Name, "DIRECT"):
+			direct = append(direct, p)
+		case isBuiltinExitName(p.Name):
+			otherBuiltins = append(otherBuiltins, p)
+		default:
+			nodes = append(nodes, p)
+		}
+	}
+
+	ordered := make([]*Proxy, 0, len(proxies))
+	ordered = append(ordered, groups...)
+	ordered = append(ordered, direct...)
+	ordered = append(ordered, nodes...)
+	ordered = append(ordered, otherBuiltins...)
+	return ordered
 }
 
 func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.Regexp) *ProxyGroup {
@@ -98,7 +148,19 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 		return nil
 	}
 
-	proxies := convertProxies(g.Proxies(), uiSubtitlePattern)
+	rawProxies := g.Proxies()
+	if name == "GLOBAL" {
+		filtered := make([]C.Proxy, 0, len(rawProxies))
+		for _, member := range rawProxies {
+			if mg, isGrp := member.Adapter().(outboundgroup.ProxyGroup); isGrp && mg.Hidden() {
+				continue
+			}
+			filtered = append(filtered, member)
+		}
+		rawProxies = filtered
+	}
+
+	proxies := convertProxies(rawProxies, uiSubtitlePattern)
 	// 	proxies := collectProviders(g.Providers(), uiSubtitlePattern)
 
 	switch sortMode {
@@ -121,6 +183,9 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 
 		sort.Sort(wrapper)
 	case Default:
+		if name == "GLOBAL" {
+			proxies = orderGlobalDefaultProxies(proxies)
+		}
 	default:
 	}
 
@@ -156,6 +221,7 @@ func PatchSelector(selector, name string) bool {
 
 	if err := s.Set(name); err != nil {
 		log.Warnln("Patch selector `%s`: %s", selector, err.Error())
+		return false
 	}
 
 	log.Infoln("Patch selector %s -> %s", selector, name)

@@ -1,5 +1,7 @@
 package com.github.kr328.clash.ui.components
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
@@ -85,16 +87,44 @@ object IosMotion {
         easing = FastOutSlowInEasing,
     )
 
-    /** Top-down sheet slide spring for Configuration Center (IntOffset). */
+    /** Top-down banner slide spring (ClashFeedbackBanner, IntOffset, response ≈ 0.35s, damping = 0.86). */
     val TopSheetSlideSpring: SpringSpec<IntOffset> = spring(
         dampingRatio = 0.86f,
         stiffness = 322.3f,
     )
 
-    /** Navigation push/pop slide spring aligned with iOS UINavigationController (≈0.35s). */
-    val NavigationPushSpring: SpringSpec<IntOffset> = spring(
-        dampingRatio = 0.92f,
-        stiffness = 360f,
+    /**
+     * Bottom-up page-sheet reveal & rebound spring for Configuration Center
+     * (aligns with iOS UISheetPresentationController .page sheet: response ≈ 0.48s, dampingFraction = 0.88).
+     * stiffness = (2 * PI / 0.48)^2 ≈ 171.3f.
+     */
+    val ProfileCenterSheetSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.88f,
+        stiffness = 171.3f,
+    )
+
+    /** Smooth deceleration tween when dismissing Configuration Center sheet downward (360ms iOS curve). */
+    fun ProfileCenterDismissTween(): TweenSpec<Float> = tween(
+        durationMillis = 360,
+        easing = NavigationEasing,
+    )
+
+    /** iOS UINavigationController / SwiftUI NavigationStack push-pop deceleration curve (0.35s, zero overshoot). */
+    val NavigationEasing: Easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+    const val NavigationDurationMs: Int = 350
+    const val NavigationParallaxDimAlpha: Float = 0.85f
+    const val TabCrossfadeDurationMs: Int = 120
+
+    /** Unified iOS NavigationStack push/pop curve (350ms, CubicBezier(0.32, 0.72, 0, 1)). */
+    fun <T> navigationPushTween(): TweenSpec<T> = tween(
+        durationMillis = NavigationDurationMs,
+        easing = NavigationEasing,
+    )
+
+    /** Subtle fast crossfade for top-level tab switching (iOS TabView switches nearly instantaneously). */
+    fun <T> tabCrossfadeTween(): TweenSpec<T> = tween(
+        durationMillis = TabCrossfadeDurationMs,
+        easing = FastOutSlowInEasing,
     )
 }
 

@@ -7,8 +7,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -91,6 +98,7 @@ import com.github.kr328.clash.ui.components.IosAlertDialog
 import com.github.kr328.clash.ui.components.IosBorderlessTextField
 import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosBounceLazyColumn
+import com.github.kr328.clash.ui.components.IosMotion
 import com.github.kr328.clash.ui.components.IosPrimaryButton
 import com.github.kr328.clash.ui.components.IosSwitch
 import com.github.kr328.clash.ui.components.LatencySpinningArc
@@ -99,6 +107,7 @@ import com.github.kr328.clash.ui.components.iosRowClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
+import com.github.kr328.clash.ui.state.ClashViewModel
 import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
@@ -581,7 +590,7 @@ fun OverrideSettingsScreen(
     var snifferEnable by remember(o) { mutableStateOf(o.sniffer.enable ?: false) }
     var externalController by remember(o) { mutableStateOf(o.externalController.orEmpty()) }
     var secret by remember(o) { mutableStateOf(o.secret.orEmpty()) }
-    var logLevel by remember(o) { mutableStateOf(o.logLevel ?: LogMessage.Level.Info) }
+    var logLevel by remember(o) { mutableStateOf<LogMessage.Level?>(o.logLevel) }
     var findProcessMode by remember(o) { mutableStateOf(o.findProcessMode ?: ConfigurationOverride.FindProcessMode.Strict) }
     var showLogLevelMenu by remember { mutableStateOf(false) }
     var showProcessMenu by remember { mutableStateOf(false) }
@@ -651,7 +660,7 @@ fun OverrideSettingsScreen(
                     ClashGroupedSection(title = "日志与进程匹配") {
                         ClashGroupedRow(
                             title = "日志级别",
-                            trailingText = logLevel.name,
+                            trailingText = ClashViewModel.localizeKernelLogLevel(logLevel),
                             onClick = { showLogLevelMenu = true },
                         )
                         ClashRowDivider(startIndent = 16.dp)
@@ -721,17 +730,19 @@ fun OverrideSettingsScreen(
     }
 
     if (showLogLevelMenu) {
+        val options: List<LogMessage.Level?> = listOf(
+            null,
+            LogMessage.Level.Silent,
+            LogMessage.Level.Error,
+            LogMessage.Level.Warning,
+            LogMessage.Level.Info,
+            LogMessage.Level.Debug,
+        )
         IosActionSheet(
             title = "日志级别",
-            items = listOf(
-                LogMessage.Level.Silent,
-                LogMessage.Level.Error,
-                LogMessage.Level.Warning,
-                LogMessage.Level.Info,
-                LogMessage.Level.Debug,
-            ).map { lv ->
+            items = options.map { lv ->
                 IosActionItem(
-                    title = lv.name,
+                    title = ClashViewModel.localizeKernelLogLevel(lv),
                     selected = logLevel == lv,
                     onClick = { logLevel = lv },
                 )
@@ -899,6 +910,11 @@ fun ProfileFilesScreen(
 
     val currentDocId = pathStack.lastOrNull().orEmpty()
 
+    // Intercept system back / edge-swipe to step up directory stack before popping ProfileFilesScreen
+    BackHandler(enabled = pathStack.size > 1) {
+        pathStack = pathStack.dropLast(1)
+    }
+
     suspend fun reload() {
         if (currentDocId.isBlank()) {
             files = emptyList()
@@ -963,54 +979,94 @@ fun ProfileFilesScreen(
             maxContentWidth = layout.detailMaxWidth,
         )
 
-        if (isLoading) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LatencySpinningArc(size = 24.dp, color = palette.accent)
-            }
-        } else {
-            IosBounceColumn(modifier = Modifier.weight(1f)) {
-                ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
-                    ) {
-                        ClashGroupedSection(
-                            title = if (pathStack.size == 1) "配置目录" else "子目录",
-                            trailingHeader = "${files.size} 项",
-                            footer = if (isEditable) "点按文件可打开、导出、替换或删除。" else "订阅配置的配置文件支持打开与导出。",
+        AnimatedContent(
+            targetState = pathStack,
+            modifier = Modifier.weight(1f),
+            transitionSpec = {
+                val isPush = targetState.size >= initialState.size
+                if (isPush) {
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(
+                            initialOffsetX = { it },
+                            animationSpec = IosMotion.navigationPushTween(),
+                        ),
+                        initialContentExit = slideOutHorizontally(
+                            targetOffsetX = { -it / 4 },
+                            animationSpec = IosMotion.navigationPushTween(),
+                        ) + fadeOut(
+                            animationSpec = IosMotion.navigationPushTween(),
+                            targetAlpha = IosMotion.NavigationParallaxDimAlpha,
+                        ),
+                        targetContentZIndex = 1f,
+                    )
+                } else {
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(
+                            initialOffsetX = { -it / 4 },
+                            animationSpec = IosMotion.navigationPushTween(),
+                        ) + fadeIn(
+                            animationSpec = IosMotion.navigationPushTween(),
+                            initialAlpha = IosMotion.NavigationParallaxDimAlpha,
+                        ),
+                        initialContentExit = slideOutHorizontally(
+                            targetOffsetX = { it },
+                            animationSpec = IosMotion.navigationPushTween(),
+                        ),
+                        targetContentZIndex = 0f,
+                    )
+                }
+            },
+            label = "profileFilesDirTransition",
+        ) { stackSnapshot ->
+            if (isLoading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    LatencySpinningArc(size = 24.dp, color = palette.accent)
+                }
+            } else {
+                IosBounceColumn(modifier = Modifier.fillMaxSize()) {
+                    ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
                         ) {
-                            if (files.isEmpty()) {
-                                Text(
-                                    text = "此目录为空",
-                                    color = palette.textSecondary,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.padding(16.dp),
-                                )
-                            } else {
-                                files.forEachIndexed { idx, file ->
-                                    ClashGroupedRow(
-                                        icon = if (file.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Description,
-                                        iconColor = if (file.isDirectory) ClashColors.BadgeBlue else ClashColors.BadgeIndigo,
-                                        title = file.name,
-                                        subtitle = if (file.isDirectory) "文件夹" else TrafficFormat.formatBytes(file.size),
-                                        onClick = {
-                                            if (file.isDirectory) {
-                                                pathStack = pathStack + file.id
-                                            } else {
-                                                selectedFile = file
-                                            }
-                                        },
+                            ClashGroupedSection(
+                                title = if (stackSnapshot.size == 1) "配置目录" else "子目录",
+                                trailingHeader = "${files.size} 项",
+                                footer = if (isEditable) "点按文件可打开、导出、替换或删除。" else "订阅配置的配置文件支持打开与导出。",
+                            ) {
+                                if (files.isEmpty()) {
+                                    Text(
+                                        text = "此目录为空",
+                                        color = palette.textSecondary,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.padding(16.dp),
                                     )
-                                    if (idx < files.lastIndex) {
-                                        ClashRowDivider()
+                                } else {
+                                    files.forEachIndexed { idx, file ->
+                                        ClashGroupedRow(
+                                            icon = if (file.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Description,
+                                            iconColor = if (file.isDirectory) ClashColors.BadgeBlue else ClashColors.BadgeIndigo,
+                                            title = file.name,
+                                            subtitle = if (file.isDirectory) "文件夹" else TrafficFormat.formatBytes(file.size),
+                                            onClick = {
+                                                if (file.isDirectory) {
+                                                    pathStack = pathStack + file.id
+                                                } else {
+                                                    selectedFile = file
+                                                }
+                                            },
+                                        )
+                                        if (idx < files.lastIndex) {
+                                            ClashRowDivider()
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        Spacer(modifier = Modifier.height(layout.bottomBarClearance))
+                            Spacer(modifier = Modifier.height(layout.bottomBarClearance))
+                        }
                     }
                 }
             }

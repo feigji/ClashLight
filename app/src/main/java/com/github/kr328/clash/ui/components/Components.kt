@@ -103,7 +103,7 @@ fun ClashCatCircleIcon(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(id = ServiceR.drawable.ic_logo_service),
+            painter = painterResource(id = ServiceR.drawable.ic_status_cat),
             contentDescription = null,
             tint = Color.White,
             modifier = Modifier.size(size * 0.68f),

@@ -5,20 +5,27 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -26,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,8 +42,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -139,6 +154,7 @@ fun ClashLightApp(
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var showProfileCenter by rememberSaveable { mutableStateOf(false) }
+    var returnToProfileCenter by rememberSaveable { mutableStateOf(false) }
     var activityInitialTab by rememberSaveable { mutableIntStateOf(0) }
     var filesTargetProfile by remember { mutableStateOf<Profile?>(null) }
     var pendingExternalImport by remember { mutableStateOf<DeepLinkAction.OpenProfileImport?>(null) }
@@ -165,6 +181,7 @@ fun ClashLightApp(
 
     fun navigateTopLevelFromSidebar(dest: SidebarDestination) {
         showProfileCenter = false
+        returnToProfileCenter = false
         when (dest) {
             SidebarDestination.Home -> {
                 selectedTab = MainTab.Home
@@ -231,8 +248,12 @@ fun ClashLightApp(
         val currentBackStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = currentBackStackEntry?.destination?.route
 
-        BackHandler(enabled = showProfileCenter) {
-            showProfileCenter = false
+        // Restore Configuration Center sheet when popping back from a route pushed out of it (Files / Overrides)
+        LaunchedEffect(currentRoute, returnToProfileCenter) {
+            if (currentRoute == Routes.MAIN && returnToProfileCenter) {
+                returnToProfileCenter = false
+                showProfileCenter = true
+            }
         }
 
         BoxWithConstraints(
@@ -310,39 +331,51 @@ fun ClashLightApp(
                                 enterTransition = {
                                     slideInHorizontally(
                                         initialOffsetX = { it },
-                                        animationSpec = IosMotion.NavigationPushSpring,
-                                    ) + fadeIn(tween(180))
+                                        animationSpec = IosMotion.navigationPushTween(),
+                                    )
                                 },
                                 exitTransition = {
                                     slideOutHorizontally(
                                         targetOffsetX = { -it / 4 },
-                                        animationSpec = IosMotion.NavigationPushSpring,
-                                    ) + fadeOut(tween(150))
+                                        animationSpec = IosMotion.navigationPushTween(),
+                                    ) + fadeOut(
+                                        animationSpec = IosMotion.navigationPushTween(),
+                                        targetAlpha = IosMotion.NavigationParallaxDimAlpha,
+                                    )
                                 },
                                 popEnterTransition = {
                                     slideInHorizontally(
                                         initialOffsetX = { -it / 4 },
-                                        animationSpec = IosMotion.NavigationPushSpring,
-                                    ) + fadeIn(tween(160))
+                                        animationSpec = IosMotion.navigationPushTween(),
+                                    ) + fadeIn(
+                                        animationSpec = IosMotion.navigationPushTween(),
+                                        initialAlpha = IosMotion.NavigationParallaxDimAlpha,
+                                    )
                                 },
                                 popExitTransition = {
                                     slideOutHorizontally(
                                         targetOffsetX = { it },
-                                        animationSpec = IosMotion.NavigationPushSpring,
-                                    ) + fadeOut(tween(160))
+                                        animationSpec = IosMotion.navigationPushTween(),
+                                    )
                                 },
                             ) {
                                 composable(Routes.MAIN) {
+                                    // Step back from Tools / More tab to Home before exiting the app
+                                    BackHandler(enabled = !showProfileCenter && selectedTab != MainTab.Home) {
+                                        selectedTab = MainTab.Home
+                                    }
+
                                     Box(modifier = Modifier.fillMaxSize()) {
                                         Crossfade(
                                             targetState = selectedTab,
-                                            animationSpec = tween(180),
+                                            animationSpec = IosMotion.tabCrossfadeTween(),
                                             label = "mainTabCrossfade",
                                         ) { tab ->
                                             when (tab) {
                                                 MainTab.Home -> HomeScreen(
                                                     state = state,
                                                     trafficState = viewModel.trafficState,
+                                                    lanRefreshing = viewModel.lanRefreshing,
                                                     onToggleClash = {
                                                         if (onToggleClash != null) {
                                                             onToggleClash()
@@ -356,7 +389,13 @@ fun ClashLightApp(
                                                         }
                                                     },
                                                     onSelectMode = viewModel::setOutboundMode,
-                                                    onOpenProfileCenter = { showProfileCenter = true },
+                                                    onOpenProfileCenter = {
+                                                        if (adaptiveLayout.isTabletLandscape) {
+                                                            navigateTopLevelFromSidebar(SidebarDestination.Profiles)
+                                                        } else {
+                                                            showProfileCenter = true
+                                                        }
+                                                    },
                                                     onOpenProxies = { navController.navigate(Routes.PROXIES) },
                                                     onOpenRules = { navController.navigate(Routes.RULES) },
                                                     onCheckEgressIp = viewModel::checkEgressIp,
@@ -368,6 +407,10 @@ fun ClashLightApp(
                                                         activityInitialTab = tabIdx
                                                         navController.navigate(Routes.ACTIVITY)
                                                     },
+                                                    onToggleActivityRecording = { enabled ->
+                                                        viewModel.setActivityRecordingEnabled(enabled)
+                                                    },
+                                                    onSelectKernelLogLevel = viewModel::setKernelLogLevel,
                                                     onOpenLanShare = { navController.navigate(Routes.LAN_SHARE) },
                                                     onOpenDnsQuery = { navController.navigate(Routes.DNS_QUERY) },
                                                     onOpenDnsSettings = { navController.navigate(Routes.DNS_SETTINGS) },
@@ -380,7 +423,13 @@ fun ClashLightApp(
                                                     onOpenVpnSettings = { navController.navigate(Routes.VPN_SETTINGS) },
                                                     onOpenAccessControl = { navController.navigate(Routes.ACCESS_CONTROL) },
                                                     onOpenDnsSettings = { navController.navigate(Routes.DNS_SETTINGS) },
-                                                    onOpenProfiles = { showProfileCenter = true },
+                                                    onOpenProfiles = {
+                                                        if (adaptiveLayout.isTabletLandscape) {
+                                                            navigateTopLevelFromSidebar(SidebarDestination.Profiles)
+                                                        } else {
+                                                            showProfileCenter = true
+                                                        }
+                                                    },
                                                     onOpenOverrides = { navController.navigate(Routes.OVERRIDE_SETTINGS) },
                                                     onOpenClientSettings = { navController.navigate(Routes.CLIENT_SETTINGS) },
                                                     onOpenAppearance = { navController.navigate(Routes.APPEARANCE) },
@@ -467,9 +516,35 @@ fun ClashLightApp(
                                         onCloseConnection = viewModel::closeConnection,
                                         onCloseAllConnections = viewModel::closeAllConnections,
                                         onClearRequestHistory = viewModel::clearRequestHistory,
+                                        onToggleActivityRecording = { enabled ->
+                                            viewModel.setActivityRecordingEnabled(enabled)
+                                        },
                                         onStartLogs = viewModel::startLogSubscription,
                                         onStopLogs = viewModel::stopLogSubscription,
                                         onClearLogs = viewModel::clearLiveLogs,
+                                        onExportLogsToUri = viewModel::exportRedactedLogsToUri,
+                                        onShareLogs = {
+                                            viewModel.prepareRedactedLogsShareFile { file ->
+                                                runCatching {
+                                                    val uri = FileProvider.getUriForFile(
+                                                        context,
+                                                        "${context.packageName}.fileprovider",
+                                                        file,
+                                                    )
+                                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                                        putExtra(Intent.EXTRA_SUBJECT, file.name)
+                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                    context.startActivity(
+                                                        Intent.createChooser(sendIntent, "分享脱敏日志"),
+                                                    )
+                                                }.onFailure {
+                                                    viewModel.showFeedback("打开分享面板失败：${it.message}", isError = true)
+                                                }
+                                            }
+                                        },
                                     )
                                 }
 
@@ -607,21 +682,14 @@ fun ClashLightApp(
                         }
                     }
 
-                    // Full-screen iOS Configuration Center sliding smoothly from top (Requirement 3!)
-                    AnimatedVisibility(
-                        visible = showProfileCenter,
-                        enter = slideInVertically(
-                            initialOffsetY = { -it },
-                            animationSpec = IosMotion.TopSheetSlideSpring,
-                        ) + fadeIn(tween(180)),
-                        exit = slideOutVertically(
-                            targetOffsetY = { -it },
-                            animationSpec = IosMotion.TopSheetSlideSpring,
-                        ) + fadeOut(tween(160)),
-                    ) {
+                    // Near full-height iOS bottom-up page sheet for Configuration Center (phone / portrait)
+                    ProfileCenterBottomSheetHost(
+                        visible = showProfileCenter && !adaptiveLayout.isTabletLandscape,
+                        onDismiss = { showProfileCenter = false },
+                    ) { headerDragModifier, requestAnimatedDismiss ->
                         ProfilesScreen(
                             state = state,
-                            onClose = { showProfileCenter = false },
+                            onClose = requestAnimatedDismiss,
                             onSelectProfile = viewModel::selectProfile,
                             onImportUrl = viewModel::importUrlProfile,
                             onImportFile = viewModel::importLocalFileProfile,
@@ -631,16 +699,20 @@ fun ClashLightApp(
                             onCloneProfile = viewModel::cloneProfile,
                             onDeleteProfile = viewModel::deleteProfile,
                             onOpenFiles = { p ->
+                                returnToProfileCenter = true
                                 showProfileCenter = false
                                 filesTargetProfile = p
                                 navController.navigate(Routes.PROFILE_FILES)
                             },
                             onOpenOverrides = {
+                                returnToProfileCenter = true
                                 showProfileCenter = false
                                 navController.navigate(Routes.OVERRIDE_SETTINGS)
                             },
                             pendingExternalImport = pendingExternalImport,
                             onConsumeExternalImport = { pendingExternalImport = null },
+                            showSheetGrabber = true,
+                            headerDragModifier = headerDragModifier,
                         )
                     }
 
@@ -652,6 +724,159 @@ fun ClashLightApp(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * iOS-style near full-height bottom-up page sheet host for Configuration Center:
+ * - Slides smoothly upward with [IosMotion.ProfileCenterSheetSpring] (response ≈ 0.48s, damping = 0.88)
+ * - Synced dimmed scrim rendered in draw phase (zero per-frame recomposition)
+ * - Interactive drag-to-dismiss on top grabber + header bar with distance/velocity threshold & rebound
+ * - Registered after NavHost so system Back smoothly dismisses sheet before NavHost pops
+ */
+@Composable
+private fun ProfileCenterBottomSheetHost(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable (headerDragModifier: Modifier, requestAnimatedDismiss: () -> Unit) -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    val revealProgress = remember { Animatable(0f) }
+    val dragOffsetPx = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 780.dp.toPx() }) }
+    var isMounted by remember { mutableStateOf(visible) }
+    var isDismissing by remember { mutableStateOf(false) }
+
+    val minDismissDragPx = with(density) { 140.dp.toPx() }
+    val flingDismissVelocityPx = with(density) { 950.dp.toPx() }
+    val maxUpwardOverdragPx = with(density) { 20.dp.toPx() }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            isMounted = true
+            isDismissing = false
+            dragOffsetPx.snapTo(0f)
+            revealProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = IosMotion.ProfileCenterSheetSpring,
+            )
+        } else if (isMounted) {
+            isDismissing = true
+            revealProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = IosMotion.ProfileCenterDismissTween(),
+            )
+            dragOffsetPx.snapTo(0f)
+            isDismissing = false
+            isMounted = false
+        }
+    }
+
+    fun requestAnimatedDismiss() {
+        if (!visible || isDismissing) return
+        isDismissing = true
+        scope.launch {
+            revealProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = IosMotion.ProfileCenterDismissTween(),
+            )
+            dragOffsetPx.snapTo(0f)
+            isDismissing = false
+            isMounted = false
+            onDismiss()
+        }
+    }
+
+    if (!isMounted && !visible) return
+
+    // Registered after NavHost so system Back / edge swipe smoothly dismisses Configuration Center first
+    BackHandler(enabled = visible) {
+        requestAnimatedDismiss()
+    }
+
+    val dragState = rememberDraggableState { delta ->
+        if (isDismissing) return@rememberDraggableState
+        scope.launch {
+            val current = dragOffsetPx.value
+            val next = if (current + delta >= 0f) {
+                current + delta
+            } else {
+                (current + delta * 0.18f).coerceAtLeast(-maxUpwardOverdragPx)
+            }
+            dragOffsetPx.snapTo(next)
+        }
+    }
+
+    val headerDragModifier = Modifier.draggable(
+        state = dragState,
+        orientation = Orientation.Vertical,
+        onDragStopped = { velocity ->
+            if (isDismissing) return@draggable
+            val threshold = minOf(sheetHeightPx * 0.22f, minDismissDragPx)
+            if (dragOffsetPx.value > threshold || velocity > flingDismissVelocityPx) {
+                isDismissing = true
+                scope.launch {
+                    dragOffsetPx.animateTo(
+                        targetValue = sheetHeightPx,
+                        initialVelocity = velocity.coerceAtLeast(0f),
+                        animationSpec = IosMotion.ProfileCenterDismissTween(),
+                    )
+                    revealProgress.snapTo(0f)
+                    dragOffsetPx.snapTo(0f)
+                    isDismissing = false
+                    isMounted = false
+                    onDismiss()
+                }
+            } else {
+                scope.launch {
+                    dragOffsetPx.animateTo(
+                        targetValue = 0f,
+                        animationSpec = IosMotion.ProfileCenterSheetSpring,
+                    )
+                }
+            }
+        },
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val dragFraction = (dragOffsetPx.value / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                val alpha = (0.42f * revealProgress.value * (1f - dragFraction)).coerceIn(0f, 0.42f)
+                drawRect(Color.Black.copy(alpha = alpha))
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = ::requestAnimatedDismiss,
+            ),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = 12.dp)
+                .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
+                .graphicsLayer {
+                    val baseSlide = (1f - revealProgress.value) * sheetHeightPx
+                    translationY = (baseSlide + dragOffsetPx.value).coerceAtLeast(-maxUpwardOverdragPx)
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = palette.canvas,
+            border = BorderStroke(0.5.dp, palette.cardBorder),
+        ) {
+            content(headerDragModifier, ::requestAnimatedDismiss)
         }
     }
 }

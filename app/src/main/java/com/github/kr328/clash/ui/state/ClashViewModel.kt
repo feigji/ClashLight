@@ -3,9 +3,12 @@ package com.github.kr328.clash.ui.state
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.Immutable
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.kr328.clash.BuildConfig
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.util.uuid
@@ -14,6 +17,7 @@ import com.github.kr328.clash.core.model.ConfigurationOverride
 import com.github.kr328.clash.core.model.FetchStatus
 import com.github.kr328.clash.core.model.LogMessage
 import com.github.kr328.clash.core.model.Provider
+import com.github.kr328.clash.core.model.Proxy
 import com.github.kr328.clash.core.model.ProxyGroup
 import com.github.kr328.clash.core.model.ProxySort
 import com.github.kr328.clash.core.model.TunnelState
@@ -58,6 +62,7 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 data class ProxyGroupUi(
     val name: String,
@@ -186,6 +191,7 @@ data class BackupPayload(
     val proxyRowDensity: String = ProxyRowDensity.Standard.name,
     val delayTestUrl: String = ClashLightPrefs.DEFAULT_DELAY_TEST_URL,
     val closeConnectionsOnSwitch: Boolean = true,
+    val activityRecordingEnabled: Boolean = false,
     val override: ConfigurationOverride = ConfigurationOverride(),
     val profileUrls: List<BackupProfileRef> = emptyList(),
 )
@@ -258,6 +264,7 @@ data class ClashUiState(
     val speedUnit: SpeedUnit = SpeedUnit.Bits,
     val delayTestUrl: String = ClashLightPrefs.DEFAULT_DELAY_TEST_URL,
     val closeConnectionsOnSwitch: Boolean = true,
+    val activityRecordingEnabled: Boolean = false,
     val profileCommitStatus: String? = null,
     val isUpdatingProfiles: Boolean = false,
     val feedbackMessage: String? = null,
@@ -284,6 +291,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             speedUnit = prefs.speedUnit,
             delayTestUrl = prefs.delayTestUrl,
             closeConnectionsOnSwitch = prefs.closeConnectionsOnSwitch,
+            activityRecordingEnabled = prefs.activityRecordingEnabled,
         )
     )
     val state: StateFlow<ClashUiState> = _state.asStateFlow()
@@ -294,6 +302,10 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
      */
     private val _trafficState = MutableStateFlow(LiveTrafficState())
     val trafficState: StateFlow<LiveTrafficState> = _trafficState.asStateFlow()
+
+    /** Isolated LAN IP refresh spinner state so tapping LAN refresh only recomposes LanIpCard. */
+    private val _lanRefreshing = MutableStateFlow(false)
+    val lanRefreshing: StateFlow<Boolean> = _lanRefreshing.asStateFlow()
 
     private val _pendingDeepLink = MutableStateFlow<DeepLinkAction?>(null)
     val pendingDeepLink: StateFlow<DeepLinkAction?> = _pendingDeepLink.asStateFlow()
@@ -527,15 +539,14 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
                 val uniqueProxies = groupsMap.values
                     .flatMap { it.proxies }
-                    .filterNot { it.isGroup }
+                    .filter { isTestableLeafProxy(it) }
                     .map { it.name }
                     .toSet()
                     .size
-                    .let { if (it == 0) groupsMap.values.flatMap { g -> g.proxies }.map { p -> p.name }.toSet().size else it }
 
-                val (nodeName, nodeDelay) = resolvePrimaryNode(names, groupsMap)
                 val persistMode = withClash { queryOverride(Clash.OverrideSlot.Persist).mode }
                 val displayMode = if (_state.value.isRunning) tunnel.mode else (persistMode ?: tunnel.mode)
+                val (nodeName, nodeDelay) = resolvePrimaryNode(names, groupsMap, displayMode)
 
                 val runtimeStats = runCatching {
                     val raw = withClash { queryRuntimeStatsJson() }
@@ -564,11 +575,16 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     private fun resolvePrimaryNode(
         names: List<String>,
         groups: Map<String, ProxyGroup>,
+        mode: TunnelState.Mode = _state.value.outboundMode,
+        delays: Map<String, Int> = _state.value.singleNodeDelays,
     ): Pair<String?, Int?> {
-        val preferred = uiStore.proxyLastGroup.takeIf { it in groups }
-            ?: names.firstOrNull { groups[it]?.type == "Selector" }
-            ?: names.firstOrNull()
-            ?: return null to null
+        val preferred = if (mode == TunnelState.Mode.Global && "GLOBAL" in groups) {
+            "GLOBAL"
+        } else {
+            uiStore.proxyLastGroup.takeIf { it in groups }
+                ?: names.firstOrNull { groups[it]?.type == "Selector" }
+                ?: names.firstOrNull()
+        } ?: return null to null
 
         var currentGroup = groups[preferred] ?: return null to null
         var visited = 0
@@ -579,8 +595,12 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             visited++
             val proxy = currentGroup.proxies.firstOrNull { it.name == chosenName }
             if (proxy == null) break
-            chosenDelay = _state.value.singleNodeDelays[proxy.name]?.takeIf { it in 1..65534 }
-                ?: proxy.delay.takeIf { it in 1..65534 }
+            chosenDelay = if (isNonTestableBuiltinName(proxy.name)) {
+                null
+            } else {
+                delays[proxy.name]?.takeIf { it in 1..65534 }
+                    ?: proxy.delay.takeIf { it in 1..65534 }
+            }
             val nextGroup = groups[proxy.name]
             if (proxy.isGroup && nextGroup != null && nextGroup.now.isNotBlank()) {
                 currentGroup = nextGroup
@@ -590,7 +610,13 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        return chosenName.takeIf { it.isNotBlank() } to chosenDelay
+        val displayName = when (chosenName.trim().uppercase()) {
+            "DIRECT" -> "直连"
+            "REJECT" -> "拒绝"
+            "REJECT-DROP" -> "静默拒绝"
+            else -> chosenName.takeIf { it.isNotBlank() }
+        }
+        return displayName to chosenDelay
     }
 
     fun refreshRulesForActiveProfile() {
@@ -632,7 +658,9 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshConnections() {
+        if (!_state.value.activityRecordingEnabled) return
         viewModelScope.launch(Dispatchers.IO) {
+            if (!_state.value.activityRecordingEnabled) return@launch
             if (!_state.value.isRunning) {
                 val closedHistory = markAllRequestsClosed()
                 _state.update { it.copy(connections = emptyList(), requestHistory = closedHistory) }
@@ -640,6 +668,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             }
             runCatching {
                 val raw = withClash { queryConnectionsJson() }
+                if (!_state.value.activityRecordingEnabled) return@launch
                 val snap = json.decodeFromString(CoreConnectionsSnapshot.serializer(), raw)
                 val history = mergeConnectionSnapshot(snap.connections)
                 _state.update {
@@ -843,44 +872,54 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun fetchEgressIpInfo(): EgressIpState {
-        // Try lightweight public JSON IP endpoints over active VPN route
+        // IPv4-only public endpoints over the active tunnel (same path for Direct/Rule/Global)
         val endpoints = listOf(
-            "https://api.ip.sb/geoip",
-            "https://ipwho.is/",
-            "https://api.ipify.org?format=json",
+            "https://api4.ip.sb/geoip" to true,
+            "https://api.ipify.org?format=json" to true,
+            "https://ipv4.icanhazip.com" to false,
         )
-        for (endpoint in endpoints) {
+        for ((endpoint, isJson) in endpoints) {
+            var conn: HttpURLConnection? = null
             try {
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5000
                     readTimeout = 5000
-                    setRequestProperty("User-Agent", "ClashLight/2.11")
-                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "ClashLight/${BuildConfig.VERSION_NAME}")
+                    setRequestProperty("Accept", if (isJson) "application/json" else "text/plain")
                 }
                 val code = conn.responseCode
                 if (code in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    conn.disconnect()
-                    val obj = json.parseToJsonElement(body).jsonObject
-                    val ip = obj["ip"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-                    if (ip != null) {
-                        val country = obj["country"]?.jsonPrimitive?.content
-                            ?: obj["country_code"]?.jsonPrimitive?.content
-                        val isp = obj["organization"]?.jsonPrimitive?.content
-                            ?: obj["isp"]?.jsonPrimitive?.content
-                            ?: obj["connection"]?.jsonObject?.get("isp")?.jsonPrimitive?.content
-                        return EgressIpState(
-                            address = ip,
-                            country = country?.takeIf { it.isNotBlank() },
-                            isp = isp?.takeIf { it.isNotBlank() },
-                            isChecking = false,
-                        )
+                    if (isJson) {
+                        val obj = json.parseToJsonElement(body).jsonObject
+                        val ip = obj["ip"]?.jsonPrimitive?.content?.trim()
+                        if (ip != null && isValidIpv4(ip)) {
+                            val country = obj["country"]?.jsonPrimitive?.content
+                                ?: obj["country_code"]?.jsonPrimitive?.content
+                            val isp = obj["organization"]?.jsonPrimitive?.content
+                                ?: obj["isp"]?.jsonPrimitive?.content
+                                ?: obj["connection"]?.jsonObject?.get("isp")?.jsonPrimitive?.content
+                            return EgressIpState(
+                                address = ip,
+                                country = country?.takeIf { it.isNotBlank() },
+                                isp = isp?.takeIf { it.isNotBlank() },
+                                isChecking = false,
+                            )
+                        }
+                    } else {
+                        val ip = body.trim()
+                        if (isValidIpv4(ip)) {
+                            return EgressIpState(
+                                address = ip,
+                                isChecking = false,
+                            )
+                        }
                     }
-                } else {
-                    conn.disconnect()
                 }
             } catch (_: Exception) {
-                // Try next endpoint
+                // Try next IPv4 endpoint
+            } finally {
+                conn?.disconnect()
             }
         }
         return EgressIpState(
@@ -890,16 +929,47 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun refreshLanIp() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val addresses = enumerateLocalIpv4()
-            val primary = addresses.firstOrNull { it.first.startsWith("Wi-Fi") } ?: addresses.firstOrNull()
-            _state.update {
-                it.copy(
-                    lanIp = primary?.second,
-                    lanInterfaceLabel = primary?.first,
-                    lanShare = it.lanShare.copy(localAddresses = addresses),
-                )
+    private fun isValidIpv4(raw: String): Boolean {
+        val candidate = raw.trim()
+        if (candidate.isEmpty() || candidate.contains(':')) return false
+        val parts = candidate.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            if (part.isEmpty() || part.length > 3) return false
+            if (!part.all { it in '0'..'9' }) return false
+            if (part.length > 1 && part[0] == '0') return false
+            val value = part.toIntOrNull() ?: return false
+            value in 0..255
+        }
+    }
+
+    fun refreshLanIp(withFeedback: Boolean = false) {
+        if (withFeedback && _lanRefreshing.value) return
+        viewModelScope.launch {
+            val startElapsed = SystemClock.elapsedRealtime()
+            if (withFeedback) {
+                _lanRefreshing.value = true
+            }
+            try {
+                val addresses = withContext(Dispatchers.IO) { enumerateLocalIpv4() }
+                val primary = addresses.firstOrNull { it.first.startsWith("Wi-Fi") } ?: addresses.firstOrNull()
+                _state.update {
+                    it.copy(
+                        lanIp = primary?.second,
+                        lanInterfaceLabel = primary?.first,
+                        lanShare = it.lanShare.copy(localAddresses = addresses),
+                    )
+                }
+                if (withFeedback) {
+                    val remaining = 520L - (SystemClock.elapsedRealtime() - startElapsed)
+                    if (remaining > 0L) {
+                        delay(remaining)
+                    }
+                }
+            } finally {
+                if (withFeedback) {
+                    _lanRefreshing.value = false
+                }
             }
         }
     }
@@ -998,6 +1068,9 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 refreshClashState()
+                if (_state.value.isRunning) {
+                    checkEgressIp()
+                }
             }.onFailure {
                 showFeedback("切换出站模式失败：${it.message}", isError = true)
             }
@@ -1091,6 +1164,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Single-node real latency test matching iOS tapping a node's trailing latency control. */
     fun testSingleProxy(groupName: String, proxyName: String) {
+        if (isNonTestableBuiltinName(proxyName)) return
         if (!_state.value.isRunning) {
             showFeedback("请先连接再测速")
             return
@@ -1131,7 +1205,13 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Toolbar Test-All sweep with live completed/total progress and cancellation (matches iOS ClashSweepToolbarButton). */
+    /**
+     * Toolbar Test-All sweep with per-node deduplicated progress and immediate cancellation.
+     * Matches iOS LatencyProbeScheduler / ClashProxiesSnapshot.inspects:
+     * - Denominator = unique testable leaf proxy nodes across all visible groups
+     * - Excludes sub-groups (isGroup == true) and built-in non-testable exits (DIRECT/REJECT/REJECT-DROP/PASS/PASS-RULE/COMPATIBLE)
+     * - Tests per-node via urlTestProxy with Semaphore(6) concurrency and streams results into singleNodeDelays + testingNodes.
+     */
     fun sweepAllProxies() {
         if (!_state.value.isRunning) {
             showFeedback("请先连接再测速")
@@ -1141,31 +1221,48 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             cancelSweep()
             return
         }
-        val names = _state.value.proxyGroupNames
-        if (names.isEmpty()) return
+        val currentState = _state.value
+        val nodesToTest = collectUniqueTestableNodes(currentState.proxyGroupNames, currentState.proxyGroups)
+        if (nodesToTest.isEmpty()) return
+
         sweepJob = viewModelScope.launch {
-            val total = names.size
-            var done = 0
-            _state.update { it.copy(sweepProgress = 0 to total, testingGroups = it.testingGroups + names) }
+            val total = nodesToTest.size
+            val completed = AtomicInteger(0)
+            val url = prefs.delayTestUrl
+            val nodeSet = nodesToTest.toSet()
+
+            _state.update {
+                it.copy(
+                    sweepProgress = 0 to total,
+                    testingNodes = it.testingNodes + nodeSet,
+                )
+            }
             try {
-                val sem = Semaphore(3)
+                val sem = Semaphore(6)
                 coroutineScope {
-                    names.map { groupName ->
-                        async {
+                    nodesToTest.map { proxyName ->
+                        async(Dispatchers.IO) {
                             sem.withPermit {
-                                runCatching { withClash { healthCheck(groupName) } }
-                                val updated = runCatching {
-                                    withClash { queryProxyGroup(groupName, uiStore.proxySort) }
-                                }.getOrNull()
-                                done++
+                                if (!isActive) return@withPermit
+                                val ms = runCatching {
+                                    withClash { urlTestProxy(proxyName, url, 5000) }
+                                }.getOrDefault(0)
+                                if (!isActive) return@withPermit
+                                val done = completed.incrementAndGet()
+                                val delayValue = if (ms > 0) ms else -1
                                 _state.update { s ->
-                                    val nextGroups = if (updated != null) {
-                                        s.proxyGroups.toMutableMap().apply { put(groupName, updated) }
-                                    } else s.proxyGroups
-                                    val (nodeName, nodeDelay) = resolvePrimaryNode(s.proxyGroupNames, nextGroups)
+                                    val nextDelays = s.singleNodeDelays.toMutableMap().apply {
+                                        put(proxyName, delayValue)
+                                    }
+                                    val (nodeName, nodeDelay) = resolvePrimaryNode(
+                                        names = s.proxyGroupNames,
+                                        groups = s.proxyGroups,
+                                        mode = s.outboundMode,
+                                        delays = nextDelays,
+                                    )
                                     s.copy(
-                                        proxyGroups = nextGroups,
-                                        testingGroups = s.testingGroups - groupName,
+                                        singleNodeDelays = nextDelays,
+                                        testingNodes = s.testingNodes - proxyName,
                                         sweepProgress = done to total,
                                         primaryNodeName = nodeName,
                                         primaryNodeDelay = nodeDelay,
@@ -1176,7 +1273,12 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     }.awaitAll()
                 }
             } finally {
-                _state.update { it.copy(sweepProgress = null, testingGroups = emptySet()) }
+                _state.update {
+                    it.copy(
+                        sweepProgress = null,
+                        testingNodes = it.testingNodes - nodeSet,
+                    )
+                }
             }
         }
     }
@@ -1184,7 +1286,32 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelSweep() {
         sweepJob?.cancel()
         sweepJob = null
-        _state.update { it.copy(sweepProgress = null, testingGroups = emptySet()) }
+        _state.update { it.copy(sweepProgress = null, testingNodes = emptySet(), testingGroups = emptySet()) }
+    }
+
+    private fun collectUniqueTestableNodes(
+        visibleGroupNames: List<String>,
+        groups: Map<String, ProxyGroup>,
+    ): List<String> {
+        val ordered = LinkedHashSet<String>()
+        // Prioritize currently active leaf nodes across visible groups (matching LatencyProbeScheduler.orderedNames)
+        for (groupName in visibleGroupNames) {
+            val group = groups[groupName] ?: continue
+            val active = group.proxies.firstOrNull { it.name == group.now }
+            if (active != null && isTestableLeafProxy(active)) {
+                ordered.add(active.name)
+            }
+        }
+        // Then collect all remaining unique leaf proxy nodes across visible groups
+        for (groupName in visibleGroupNames) {
+            val group = groups[groupName] ?: continue
+            for (proxy in group.proxies) {
+                if (isTestableLeafProxy(proxy)) {
+                    ordered.add(proxy.name)
+                }
+            }
+        }
+        return ordered.toList()
     }
 
     fun setProxySort(sort: ProxySort) {
@@ -1585,6 +1712,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     proxyRowDensity = prefs.proxyRowDensity.name,
                     delayTestUrl = prefs.delayTestUrl,
                     closeConnectionsOnSwitch = prefs.closeConnectionsOnSwitch,
+                    activityRecordingEnabled = prefs.activityRecordingEnabled,
                     override = override,
                     profileUrls = urls,
                 )
@@ -1611,6 +1739,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { ProxyRowDensity.valueOf(payload.proxyRowDensity) }.getOrNull()?.let { setProxyRowDensity(it) }
                 setDelayTestUrl(payload.delayTestUrl)
                 setCloseConnectionsOnSwitch(payload.closeConnectionsOnSwitch)
+                setActivityRecordingEnabled(payload.activityRecordingEnabled, silent = true)
                 withClash { patchOverride(Clash.OverrideSlot.Persist, payload.override) }
                 refreshPersistOverride()
                 refreshLanShare()
@@ -1694,8 +1823,82 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     fun clearLogsCache() {
         viewModelScope.launch(Dispatchers.IO) {
             File(app.cacheDir, "logs").deleteRecursively()
+            File(app.cacheDir, "exports").deleteRecursively()
             refreshStorageAndGeo()
             showFeedback("已清理历史日志缓存")
+        }
+    }
+
+    private fun collectRuntimeSecretsForRedaction(): List<String> {
+        val current = _state.value
+        val secrets = mutableListOf<String>()
+        current.persistOverride.secret?.takeIf { it.isNotBlank() }?.let { secrets.add(it) }
+        current.persistOverride.authentication?.forEach { entry ->
+            val pass = entry.substringAfter(':', "")
+            if (pass.isNotBlank()) secrets.add(pass)
+            if (entry.isNotBlank()) secrets.add(entry)
+        }
+        current.profiles.forEach { profile ->
+            if (profile.source.isNotBlank()) secrets.add(profile.source)
+            profile.ageSecretKey?.takeIf { it.isNotBlank() }?.let { secrets.add(it) }
+        }
+        return secrets
+    }
+
+    private fun currentAppVersionSummary(): String = runCatching {
+        val info = app.packageManager.getPackageInfo(app.packageName, 0)
+        val name = info.versionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+        val code = PackageInfoCompat.getLongVersionCode(info)
+        "$name ($code)"
+    }.getOrElse {
+        "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+    }
+
+    private fun buildRedactedLogExportText(): String {
+        val s = _state.value
+        return LogRedactor.buildExportText(
+            appVersion = currentAppVersionSummary(),
+            coreVersion = s.coreVersion,
+            outboundMode = s.outboundMode,
+            kernelLogLevel = s.persistOverride.logLevel,
+            activityRecordingEnabled = s.activityRecordingEnabled,
+            liveLogs = s.liveLogs,
+            connections = s.connections,
+            requestHistory = s.requestHistory,
+            extraSecrets = collectRuntimeSecretsForRedaction(),
+        )
+    }
+
+    fun exportRedactedLogsToUri(destUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val content = buildRedactedLogExportText()
+                app.contentResolver.openOutputStream(destUri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                    it.write(content)
+                } ?: throw IllegalStateException("无法写入目标文件")
+                showFeedback("已保存脱敏日志")
+            }.onFailure {
+                showFeedback("保存日志失败：${it.message}", isError = true)
+            }
+        }
+    }
+
+    fun prepareRedactedLogsShareFile(onReady: (File) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val exportDir = File(app.cacheDir, "exports").apply { mkdirs() }
+                exportDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
+                val file = File(exportDir, LogRedactor.suggestedFileName())
+                val content = buildRedactedLogExportText()
+                file.writeText(content, Charsets.UTF_8)
+                file
+            }.onSuccess { file ->
+                withContext(Dispatchers.Main) {
+                    onReady(file)
+                }
+            }.onFailure {
+                showFeedback("导出日志失败：${it.message}", isError = true)
+            }
         }
     }
 
@@ -1735,6 +1938,84 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     fun setCloseConnectionsOnSwitch(enabled: Boolean) {
         prefs.closeConnectionsOnSwitch = enabled
         _state.update { it.copy(closeConnectionsOnSwitch = enabled) }
+    }
+
+    fun setActivityRecordingEnabled(enabled: Boolean, silent: Boolean = false) {
+        prefs.activityRecordingEnabled = enabled
+        if (enabled) {
+            _state.update { it.copy(activityRecordingEnabled = true) }
+            if (_state.value.isRunning) {
+                refreshConnections()
+            }
+            if (!silent) showFeedback("已开启活动记录")
+        } else {
+            val closedHistory = markAllRequestsClosed()
+            _state.update {
+                it.copy(
+                    activityRecordingEnabled = false,
+                    connections = emptyList(),
+                    requestHistory = closedHistory,
+                )
+            }
+            if (!silent) showFeedback("已关闭活动记录")
+        }
+    }
+
+    fun setKernelLogLevel(level: LogMessage.Level?) {
+        val label = localizeKernelLogLevel(level)
+        val running = _state.value.isRunning
+        val feedback = if (running) {
+            "内核日志已设为「$label」并应用"
+        } else {
+            "内核日志已设为「$label」，下次连接生效"
+        }
+        if (level == LogMessage.Level.Silent) {
+            _state.update { it.copy(liveLogs = emptyList()) }
+        }
+        savePersistOverride({ target ->
+            target.logLevel = level
+        }, feedback = feedback)
+    }
+
+    companion object {
+        private val BUILTIN_NON_TESTABLE_NAMES = setOf(
+            "DIRECT",
+            "REJECT",
+            "REJECT-DROP",
+            "PASS",
+            "PASS-RULE",
+            "COMPATIBLE",
+        )
+        private val BUILTIN_NON_TESTABLE_TYPES = setOf(
+            "direct",
+            "reject",
+            "reject-drop",
+            "rejectdrop",
+            "pass",
+            "pass-rule",
+            "passrule",
+            "compatible",
+        )
+
+        fun isNonTestableBuiltinName(name: String): Boolean =
+            name.trim().uppercase() in BUILTIN_NON_TESTABLE_NAMES
+
+        fun isNonTestableBuiltinProxy(proxy: Proxy): Boolean =
+            isNonTestableBuiltinName(proxy.name) ||
+                proxy.type.trim().lowercase() in BUILTIN_NON_TESTABLE_TYPES
+
+        fun isTestableLeafProxy(proxy: Proxy): Boolean =
+            !proxy.isGroup && !isNonTestableBuiltinProxy(proxy)
+
+        fun localizeKernelLogLevel(level: LogMessage.Level?): String = when (level) {
+            null -> "跟随配置"
+            LogMessage.Level.Silent -> "关闭 (Silent)"
+            LogMessage.Level.Error -> "错误 (Error)"
+            LogMessage.Level.Warning -> "警告 (Warning)"
+            LogMessage.Level.Info -> "信息 (Info)"
+            LogMessage.Level.Debug -> "调试 (Debug)"
+            LogMessage.Level.Unknown -> "跟随配置"
+        }
     }
 
     fun showFeedback(message: String, isError: Boolean = false) {

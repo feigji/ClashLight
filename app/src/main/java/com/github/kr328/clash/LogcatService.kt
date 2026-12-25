@@ -6,10 +6,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.Bitmap
 import android.os.Binder
 import android.os.IBinder
 import android.os.IInterface
-import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.github.kr328.clash.common.compat.getColorCompat
@@ -127,6 +127,8 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
     }
 
     private fun createNotificationChannel() {
+        NotificationManagerCompat.from(this).deleteNotificationChannel(LEGACY_CHANNEL_V1)
+
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             val nm = getSystemService(android.app.NotificationManager::class.java)
             val channel = android.app.NotificationChannel(
@@ -147,13 +149,14 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
     private fun showNotification() {
         val notification = NotificationCompat
             .Builder(this, CHANNEL_ID)
-            .setSmallIcon(com.github.kr328.clash.service.R.drawable.ic_logo_service)
+            .setSmallIcon(com.github.kr328.clash.service.R.drawable.ic_status_cat)
+            .setLargeIcon(null as Bitmap?)
             .setColor(getColorCompat(com.github.kr328.clash.design.R.color.color_clash_light))
             .setContentTitle(getString(com.github.kr328.clash.design.R.string.clash_logcat))
-            .setContentText(getString(com.github.kr328.clash.design.R.string.running))
-            .setOngoing(true)
+            .setOngoing(false)
             .setSilent(true)
             .setShowWhen(false)
+            .setLocalOnly(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
@@ -173,7 +176,8 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
     }
 
     companion object {
-        private const val CHANNEL_ID = "clash_logcat_channel"
+        private const val CHANNEL_ID = "clash_logcat_channel_v2"
+        private const val LEGACY_CHANNEL_V1 = "clash_logcat_channel"
         private const val CACHE_CAPACITY = 128
 
         var running: Boolean = false

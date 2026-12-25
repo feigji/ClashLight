@@ -122,6 +122,8 @@ fun ProfilesScreen(
     onOpenOverrides: () -> Unit,
     pendingExternalImport: DeepLinkAction.OpenProfileImport? = null,
     onConsumeExternalImport: () -> Unit = {},
+    showSheetGrabber: Boolean = false,
+    headerDragModifier: Modifier = Modifier,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
@@ -198,12 +200,28 @@ fun ProfilesScreen(
             .imePadding(),
     ) {
         // iOS Configuration Center Header (1000005946_3_jwvz.png)
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.canvas)
-                .statusBarsPadding(),
+                .then(if (showSheetGrabber) Modifier else Modifier.statusBarsPadding())
+                .then(headerDragModifier),
         ) {
+            if (showSheetGrabber) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp, bottom = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 36.dp, height = 5.dp)
+                            .clip(CircleShape)
+                            .background(palette.textTertiary.copy(alpha = 0.42f)),
+                    )
+                }
+            }
             ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
                 Box(
                     modifier = Modifier

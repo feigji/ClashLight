@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.github.kr328.clash.BuildConfig
 import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.ui.components.ClashGroupedRow
@@ -187,7 +188,7 @@ fun MoreScreen(
                             icon = Icons.Rounded.Info,
                             iconColor = ClashColors.BadgeBlue,
                             title = "关于 Clash Light",
-                            trailingText = state.coreVersion,
+                            trailingText = "v${BuildConfig.VERSION_NAME}",
                             onClick = onOpenAbout,
                         )
                     }

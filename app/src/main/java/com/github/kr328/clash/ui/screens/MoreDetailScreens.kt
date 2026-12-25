@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -654,6 +655,17 @@ fun AboutScreen(
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
+    val context = LocalContext.current
+    val (pkgVersionName, pkgVersionCode) = remember(context) {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val name = info.versionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+            val code = PackageInfoCompat.getLongVersionCode(info)
+            name to code
+        }.getOrElse {
+            BuildConfig.VERSION_NAME to BuildConfig.VERSION_CODE.toLong()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -698,7 +710,7 @@ fun AboutScreen(
                                     fontSize = 14.sp,
                                 )
                                 Text(
-                                    text = "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                    text = "版本 $pkgVersionName ($pkgVersionCode)",
                                     color = palette.textSecondary,
                                     fontSize = 13.5.sp,
                                     fontFamily = FontFamily.Monospace,

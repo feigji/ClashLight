@@ -16,18 +16,18 @@ import com.github.kr328.clash.common.compat.startForegroundCompat
 import com.github.kr328.clash.common.constants.Components
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.service.R
-import com.github.kr328.clash.service.StatusProvider
 import kotlinx.coroutines.channels.Channel
 
 class StaticNotificationModule(service: Service) : Module<Unit>(service) {
     private val builder = NotificationCompat.Builder(service, CHANNEL_ID)
-        .setSmallIcon(R.drawable.ic_logo_service)
+        .setSmallIcon(R.drawable.ic_status_cat)
         .setLargeIcon(null as Bitmap?)
-        .setOngoing(true)
+        .setOngoing(false)
         .setColor(service.getColorCompat(R.color.color_clash))
         .setOnlyAlertOnce(true)
         .setSilent(true)
         .setShowWhen(false)
+        .setLocalOnly(true)
         .setPriority(NotificationCompat.PRIORITY_MIN)
         .setVisibility(NotificationCompat.VISIBILITY_SECRET)
         .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -50,13 +50,8 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
         while (true) {
             loaded.receive()
 
-            val profileName = StatusProvider.currentProfile
-                ?.takeIf { it.isNotBlank() }
-                ?: service.getString(R.string.running)
-
             val notification = builder
                 .setContentTitle(service.getString(R.string.clash_light_notification_title))
-                .setContentText(profileName)
                 .build()
 
             service.startForegroundCompat(R.id.nf_clash_status, notification)
@@ -64,14 +59,16 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
     }
 
     companion object {
-        const val CHANNEL_ID = "clash_light_status_channel_v3"
+        const val CHANNEL_ID = "clash_light_status_channel_v4"
         private const val LEGACY_CHANNEL_V1 = "clash_status_channel"
         private const val LEGACY_CHANNEL_V2 = "clash_light_status_channel_v2"
+        private const val LEGACY_CHANNEL_V3 = "clash_light_status_channel_v3"
 
         fun createNotificationChannel(service: Service) {
             val manager = NotificationManagerCompat.from(service)
             manager.deleteNotificationChannel(LEGACY_CHANNEL_V1)
             manager.deleteNotificationChannel(LEGACY_CHANNEL_V2)
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_V3)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val systemManager = service.getSystemService(NotificationManager::class.java)
@@ -93,19 +90,19 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
         fun notifyLoadingNotification(service: Service) {
             val notification =
                 NotificationCompat.Builder(service, CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_logo_service)
+                    .setSmallIcon(R.drawable.ic_status_cat)
                     .setLargeIcon(null as Bitmap?)
-                    .setOngoing(true)
+                    .setOngoing(false)
                     .setColor(service.getColorCompat(R.color.color_clash))
                     .setOnlyAlertOnce(true)
                     .setSilent(true)
                     .setShowWhen(false)
+                    .setLocalOnly(true)
                     .setPriority(NotificationCompat.PRIORITY_MIN)
                     .setVisibility(NotificationCompat.VISIBILITY_SECRET)
                     .setCategory(NotificationCompat.CATEGORY_SERVICE)
                     .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
                     .setContentTitle(service.getText(R.string.clash_light_notification_title))
-                    .setContentText(service.getText(R.string.loading))
                     .build()
 
             service.startForegroundCompat(R.id.nf_clash_status, notification)

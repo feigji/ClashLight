@@ -83,6 +83,7 @@ import com.github.kr328.clash.ui.components.iosRowClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
+import com.github.kr328.clash.ui.state.ClashViewModel
 import com.github.kr328.clash.ui.state.ProxyRowDensity
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
@@ -127,14 +128,24 @@ fun ProxiesScreen(
     val visibleGroupNames = state.proxyGroupNames
     val isSearching = searchQuery.isNotBlank()
 
-    // ClashPlatformLayout.proxiesKeepsOneGroupOpen = true on iOS (ClashProxiesView.swift:2842-2863)
-    LaunchedEffect(visibleGroupNames) {
-        if (!isSearching && !userFoldedAll && expandedGroups.none { it in visibleGroupNames } && visibleGroupNames.isNotEmpty()) {
-            val preferred = lastExpandedGroup?.takeIf { it in visibleGroupNames }
-                ?: visibleGroupNames.firstOrNull { !it.equals("GLOBAL", ignoreCase = true) }
-                ?: visibleGroupNames.first()
-            expandedGroups = setOf(preferred)
-            lastExpandedGroup = preferred
+    // ClashPlatformLayout.proxiesKeepsOneGroupOpen = true on iOS (ClashProxiesView.swift:2842-2863;
+    // HomePresentation.swift:799-803 globalToOpen opens GLOBAL in Global mode)
+    LaunchedEffect(visibleGroupNames, state.outboundMode) {
+        if (!isSearching && !userFoldedAll && visibleGroupNames.isNotEmpty()) {
+            if (state.outboundMode == TunnelState.Mode.Global && "GLOBAL" in visibleGroupNames && "GLOBAL" !in expandedGroups && lastExpandedGroup == null) {
+                expandedGroups = setOf("GLOBAL")
+                lastExpandedGroup = "GLOBAL"
+            } else if (expandedGroups.none { it in visibleGroupNames }) {
+                val preferred = if (state.outboundMode == TunnelState.Mode.Global && "GLOBAL" in visibleGroupNames) {
+                    "GLOBAL"
+                } else {
+                    lastExpandedGroup?.takeIf { it in visibleGroupNames }
+                        ?: visibleGroupNames.firstOrNull { !it.equals("GLOBAL", ignoreCase = true) }
+                        ?: visibleGroupNames.first()
+                }
+                expandedGroups = setOf(preferred)
+                lastExpandedGroup = preferred
+            }
         }
     }
 
@@ -165,6 +176,7 @@ fun ProxiesScreen(
                     sorted.filter { p ->
                         p.name.contains(q, ignoreCase = true) ||
                             p.title.contains(q, ignoreCase = true) ||
+                            localizeProxyDisplayName(p).contains(q, ignoreCase = true) ||
                             p.type.contains(q, ignoreCase = true)
                     }
                 }
@@ -661,12 +673,13 @@ private fun ProxyGroupSectionCard(
     val activeMember = remember(group, singleNodeDelays) {
         group.proxies.firstOrNull { it.name == group.now }
     }
-    val activeDelay = remember(activeMember, singleNodeDelays) {
-        if (activeMember == null) null
-        else resolveDisplayDelay(activeMember, singleNodeDelays)
+    val activeDelay = remember(activeMember, singleNodeDelays, allGroups) {
+        if (activeMember == null || ClashViewModel.isNonTestableBuiltinProxy(activeMember)) null
+        else resolveDisplayDelay(activeMember, singleNodeDelays, allGroups)
     }
     val countLabel = if (group.proxies.size > 999) "999+" else group.proxies.size.toString()
     val kindLabel = localizeGroupKind(group.type)
+    val activeNowLabel = localizeProxyNameLabel(group.now)
 
     ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
         // Group Header Row (ClashProxyGroupHeaderRow)
@@ -692,7 +705,7 @@ private fun ProxyGroupSectionCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = if (group.now.isNotBlank()) "$kindLabel · ${group.now}" else "$kindLabel · 无节点",
+                        text = if (activeNowLabel.isNotBlank()) "$kindLabel · $activeNowLabel" else "$kindLabel · 无节点",
                         color = palette.textSecondary,
                         fontSize = 11.5.sp,
                         maxLines = 1,
@@ -789,15 +802,17 @@ private fun ProxyGroupSectionCard(
                 )
                 group.proxies.forEachIndexed { idx, proxy ->
                     val isSelected = proxy.name == group.now
-                    val isNodeTesting = isGroupTesting || proxy.name in testingNodes
-                    val effectiveDelay = resolveDisplayDelay(proxy, singleNodeDelays)
-                    val subGroupRoute = if (proxy.isGroup) allGroups[proxy.name]?.now else null
+                    val isNonTestable = ClashViewModel.isNonTestableBuiltinProxy(proxy)
+                    val isNodeTesting = !isNonTestable && (isGroupTesting || proxy.name in testingNodes)
+                    val effectiveDelay = if (isNonTestable) null else resolveDisplayDelay(proxy, singleNodeDelays, allGroups)
+                    val subGroupRoute = if (proxy.isGroup) allGroups[proxy.name]?.now?.let(::localizeProxyNameLabel) else null
 
                     ProxyMemberRow(
                         proxy = proxy,
                         subGroupRoute = subGroupRoute,
                         isSelected = isSelected,
                         isRunning = isRunning,
+                        isNonTestable = isNonTestable,
                         isTesting = isNodeTesting,
                         effectiveDelay = effectiveDelay,
                         density = density,
@@ -829,6 +844,7 @@ private fun ProxyMemberRow(
     subGroupRoute: String?,
     isSelected: Boolean,
     isRunning: Boolean,
+    isNonTestable: Boolean,
     isTesting: Boolean,
     effectiveDelay: Int?,
     density: ProxyRowDensity,
@@ -837,7 +853,7 @@ private fun ProxyMemberRow(
 ) {
     val palette = LocalClashPalette.current
     val interactionSource = remember { MutableInteractionSource() }
-    val displayTitle = proxy.title.ifBlank { proxy.name }
+    val displayTitle = remember(proxy) { localizeProxyDisplayName(proxy) }
     val subtitle = remember(proxy, subGroupRoute) {
         when {
             proxy.isGroup && !subGroupRoute.isNullOrBlank() -> "${localizeGroupKind(proxy.type)} · $subGroupRoute"
@@ -902,54 +918,71 @@ private fun ProxyMemberRow(
 
         Spacer(modifier = Modifier.width(ClashMetrics.SpacingCompact))
 
-        // Independent single-node latency test slot (minWidth 48dp for comfortable touch + alignment)
-        Box(
-            modifier = Modifier
-                .width(56.dp)
-                .height(34.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .iosPressScaleClickable(
-                    enabled = isRunning && !isTesting,
-                    pressedScale = 0.90f,
-                    onClick = onTest,
-                ),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            when {
-                isTesting -> {
-                    LatencySpinningArc(
-                        size = 15.dp,
-                        strokeWidth = 1.8.dp,
-                        color = palette.textSecondary,
-                    )
-                }
-                effectiveDelay != null && effectiveDelay > 0 -> {
-                    Text(
-                        text = "${effectiveDelay}ms",
-                        color = latencyColor(effectiveDelay, palette.latencyYellow),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                    )
-                }
-                effectiveDelay == -1 -> {
-                    // Exact iOS failed/timed-out indicator: 8pt solid red circle (ClashProxiesSystemList.swift:1150-1207)
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(ClashColors.StatusRed),
-                    )
-                }
-                else -> {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = "测试延迟",
-                        tint = if (isRunning) palette.accent else palette.textTertiary,
-                        modifier = Modifier.size(17.dp),
-                    )
+        // Independent single-node latency test slot (minWidth 48dp; built-in exits like DIRECT display "—" and skip test)
+        if (isNonTestable) {
+            Box(
+                modifier = Modifier
+                    .width(56.dp)
+                    .height(34.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Text(
+                    text = "—",
+                    color = palette.textTertiary,
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .width(56.dp)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .iosPressScaleClickable(
+                        enabled = isRunning && !isTesting,
+                        pressedScale = 0.90f,
+                        onClick = onTest,
+                    ),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                when {
+                    isTesting -> {
+                        LatencySpinningArc(
+                            size = 15.dp,
+                            strokeWidth = 1.8.dp,
+                            color = palette.textSecondary,
+                        )
+                    }
+                    effectiveDelay != null && effectiveDelay > 0 -> {
+                        Text(
+                            text = "${effectiveDelay}ms",
+                            color = latencyColor(effectiveDelay, palette.latencyYellow),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                        )
+                    }
+                    effectiveDelay == -1 -> {
+                        // Exact iOS failed/timed-out indicator: 8pt solid red circle (ClashProxiesSystemList.swift:1150-1207)
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(ClashColors.StatusRed),
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = "测试延迟",
+                            tint = if (isRunning) palette.accent else palette.textTertiary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
                 }
             }
         }
@@ -1003,15 +1036,50 @@ private fun ProxyEmptyStateBox(
 private fun resolveDisplayDelay(
     proxy: Proxy,
     singleNodeDelays: Map<String, Int>,
+    allGroups: Map<String, ProxyGroup> = emptyMap(),
 ): Int? {
+    if (ClashViewModel.isNonTestableBuiltinProxy(proxy)) return null
     singleNodeDelays[proxy.name]?.let { override ->
         return if (override > 0) override else -1
+    }
+    if (proxy.isGroup) {
+        var current = allGroups[proxy.name]
+        var depth = 0
+        while (current != null && depth < 5) {
+            depth++
+            val targetName = current.now
+            if (targetName.isBlank()) break
+            if (ClashViewModel.isNonTestableBuiltinName(targetName)) return null
+            singleNodeDelays[targetName]?.let { override ->
+                return if (override > 0) override else -1
+            }
+            val next = allGroups[targetName]
+            if (next != null) {
+                current = next
+            } else {
+                break
+            }
+        }
     }
     return when {
         proxy.delay in 1..65534 -> proxy.delay
         proxy.delay >= 65535 -> -1
         else -> null
     }
+}
+
+private fun localizeProxyNameLabel(name: String): String = when (name.trim().uppercase()) {
+    "DIRECT" -> "直连"
+    "REJECT" -> "拒绝"
+    "REJECT-DROP" -> "静默拒绝"
+    "COMPATIBLE" -> "兼容"
+    "PASS", "PASS-RULE" -> "跳过"
+    else -> name
+}
+
+private fun localizeProxyDisplayName(proxy: Proxy): String {
+    val raw = proxy.title.ifBlank { proxy.name }
+    return localizeProxyNameLabel(raw)
 }
 
 /**

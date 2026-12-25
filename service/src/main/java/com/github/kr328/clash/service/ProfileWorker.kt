@@ -2,9 +2,9 @@ package com.github.kr328.clash.service
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Binder
 import android.os.IBinder
-import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.github.kr328.clash.common.compat.getColorCompat
@@ -100,6 +100,9 @@ class ProfileWorker : BaseService() {
     }
 
     private fun createChannels() {
+        val compatManager = NotificationManagerCompat.from(this)
+        LEGACY_CHANNELS.forEach { compatManager.deleteNotificationChannel(it) }
+
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             val nm = getSystemService(android.app.NotificationManager::class.java)
             val serviceChannel = android.app.NotificationChannel(
@@ -140,12 +143,13 @@ class ProfileWorker : BaseService() {
     private fun foreground() {
         val notification = NotificationCompat.Builder(this, SERVICE_CHANNEL)
             .setContentTitle(getString(R.string.clash_light_notification_title))
-            .setContentText(getString(R.string.profile_updater))
             .setColor(getColorCompat(R.color.color_clash))
-            .setSmallIcon(R.drawable.ic_logo_service)
-            .setOngoing(true)
+            .setSmallIcon(R.drawable.ic_status_cat)
+            .setLargeIcon(null as Bitmap?)
+            .setOngoing(false)
             .setSilent(true)
             .setShowWhen(false)
+            .setLocalOnly(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
@@ -162,7 +166,8 @@ class ProfileWorker : BaseService() {
             .setContentTitle(getString(R.string.profile_updating))
             .setContentText(name)
             .setColor(getColorCompat(R.color.color_clash))
-            .setSmallIcon(R.drawable.ic_logo_service)
+            .setSmallIcon(R.drawable.ic_status_cat)
+            .setLargeIcon(null as Bitmap?)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setGroup(STATUS_CHANNEL)
@@ -198,7 +203,8 @@ class ProfileWorker : BaseService() {
 
         return NotificationCompat.Builder(this, RESULT_CHANNEL)
             .setColor(getColorCompat(R.color.color_clash))
-            .setSmallIcon(R.drawable.ic_logo_service)
+            .setSmallIcon(R.drawable.ic_status_cat)
+            .setLargeIcon(null as Bitmap?)
             .setOnlyAlertOnce(true)
             .setContentIntent(intent)
             .setAutoCancel(true)
@@ -237,9 +243,17 @@ class ProfileWorker : BaseService() {
     }
 
     companion object {
-        private const val SERVICE_CHANNEL = "profile_service_channel_v2"
-        private const val STATUS_CHANNEL = "profile_status_channel_v2"
-        private const val RESULT_CHANNEL = "profile_result_channel_v2"
+        private const val SERVICE_CHANNEL = "profile_service_channel_v3"
+        private const val STATUS_CHANNEL = "profile_status_channel_v3"
+        private const val RESULT_CHANNEL = "profile_result_channel_v3"
+        private val LEGACY_CHANNELS = listOf(
+            "profile_service_channel",
+            "profile_status_channel",
+            "profile_result_channel",
+            "profile_service_channel_v2",
+            "profile_status_channel_v2",
+            "profile_result_channel_v2",
+        )
     }
 
     override fun onBind(intent: Intent?): IBinder {
