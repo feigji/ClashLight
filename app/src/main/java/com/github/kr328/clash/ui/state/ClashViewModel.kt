@@ -36,6 +36,7 @@ import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -43,7 +44,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -352,6 +355,9 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     private val profileNodeCountCacheLock = Any()
     private val profileNodeCountCache = HashMap<UUID, Pair<Long, Int>>()
     private val refreshConnectionsInFlight = AtomicBoolean(false)
+    private val proxyGroupsMutex = Mutex()
+    private val proxyGroupsGeneration = AtomicLong(0L)
+    private val proxyDelayRefreshInFlight = AtomicBoolean(false)
     private val persistedLogsLoaded = AtomicBoolean(false)
     private val logSequence = AtomicLong(0L)
 
@@ -372,6 +378,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     private val broadcastObserver = object : Broadcasts.Observer {
         override fun onServiceRecreated() {
+            proxyGroupsGeneration.incrementAndGet()
             stopTrafficTicker()
             stopLogSubscription()
             egressJob?.cancel()
@@ -411,6 +418,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onStopped(cause: String?) {
+            proxyGroupsGeneration.incrementAndGet()
             stopTrafficTicker()
             stopLogSubscription()
             egressJob?.cancel()
@@ -652,51 +660,157 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private data class ProxyGroupsSnapshot(
+        val names: List<String>,
+        val groups: Map<String, ProxyGroup>,
+        val uniqueProxies: Int,
+    )
+
+    private fun ProxyGroup.normalized(): ProxyGroup =
+        if (proxies is ArrayList<*>) this else copy(proxies = ArrayList(proxies))
+
+    private fun hasActiveManualLatencyTest(state: ClashUiState = _state.value): Boolean =
+        state.testingGroups.isNotEmpty() ||
+            state.testingNodes.isNotEmpty() ||
+            state.sweepProgress != null
+
+    private suspend fun queryProxyGroupsSnapshot(): ProxyGroupsSnapshot {
+        val excludeNotSelectable = uiStore.proxyExcludeNotSelectable
+        val sort = uiStore.proxySort
+        val names = withClash { queryProxyGroupNames(excludeNotSelectable) }
+        val groupsMap = LinkedHashMap<String, ProxyGroup>(names.size)
+        for (groupName in names) {
+            currentCoroutineContext().ensureActive()
+            groupsMap[groupName] = withClash { queryProxyGroup(groupName, sort) }.normalized()
+        }
+        val uniqueProxies = groupsMap.values
+            .flatMap { it.proxies }
+            .filter { isTestableLeafProxy(it) }
+            .map { it.name }
+            .toSet()
+            .size
+        return ProxyGroupsSnapshot(
+            names = names,
+            groups = groupsMap,
+            uniqueProxies = uniqueProxies,
+        )
+    }
+
     fun refreshClashState() {
+        proxyGroupsGeneration.incrementAndGet()
         viewModelScope.launch {
             runCatching {
                 val tunnel = withClash { queryTunnelState() }
                 val coreVer = withClash { queryCoreVersion() }.replace("_", "-")
                 val providers = withClash { queryProviders() }
-                val names = withClash { queryProxyGroupNames(uiStore.proxyExcludeNotSelectable) }
-                val sort = uiStore.proxySort
-                val groupsMap = linkedMapOf<String, ProxyGroup>()
-                names.forEach { groupName ->
-                    groupsMap[groupName] = withClash { queryProxyGroup(groupName, sort) }
-                }
-
-                val uniqueProxies = groupsMap.values
-                    .flatMap { it.proxies }
-                    .filter { isTestableLeafProxy(it) }
-                    .map { it.name }
-                    .toSet()
-                    .size
-
                 val persistMode = withClash { queryOverride(Clash.OverrideSlot.Persist).mode }
-                val displayMode = if (_state.value.isRunning) tunnel.mode else (persistMode ?: tunnel.mode)
-                val (nodeName, nodeDelay) = resolvePrimaryNode(names, groupsMap, displayMode)
-
                 val runtimeStats = runCatching {
                     val raw = withClash { queryRuntimeStatsJson() }
                     json.decodeFromString(CoreRuntimeStats.serializer(), raw)
                 }.getOrDefault(CoreRuntimeStats())
 
-                _state.update {
-                    it.copy(
-                        outboundMode = displayMode,
-                        coreVersion = coreVer,
-                        providers = providers,
-                        proxyGroupNames = names,
-                        proxyGroups = groupsMap,
-                        totalUniqueProxies = uniqueProxies,
+                proxyGroupsMutex.withLock {
+                    val snapshot = queryProxyGroupsSnapshot()
+                    proxyGroupsGeneration.incrementAndGet()
+                    _state.update { s ->
+                        val displayMode = if (s.isRunning) tunnel.mode else (persistMode ?: tunnel.mode)
+                        val (nodeName, nodeDelay) = resolvePrimaryNode(
+                            names = snapshot.names,
+                            groups = snapshot.groups,
+                            mode = displayMode,
+                            delays = s.singleNodeDelays,
+                        )
+                        s.copy(
+                            outboundMode = displayMode,
+                            coreVersion = coreVer,
+                            providers = providers,
+                            proxyGroupNames = snapshot.names,
+                            proxyGroups = snapshot.groups,
+                            totalUniqueProxies = snapshot.uniqueProxies,
+                            primaryNodeName = nodeName,
+                            primaryNodeDelay = nodeDelay,
+                            runtimeStats = runtimeStats,
+                        )
+                    }
+                }
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                Log.w("Refresh clash state failed: ${e.message}", e)
+            }
+        }
+    }
+
+    /**
+     * Lightweight 10s follow-refresh for visible ProxiesScreen (mirrors iOS NodesModel.followHealthChecksWhileVisible).
+     * Reads only cached historical delays from the core via queryProxyGroup (LastDelayForTestUrl);
+     * never triggers healthCheck or active probes, never overwrites manual singleNodeDelays, and skips
+     * while any manual latency test is in progress.
+     */
+    suspend fun followRefreshProxyDelays() {
+        val initialState = _state.value
+        if (!initialState.isRunning ||
+            initialState.outboundMode == TunnelState.Mode.Direct ||
+            hasActiveManualLatencyTest(initialState)
+        ) {
+            return
+        }
+        if (!proxyDelayRefreshInFlight.compareAndSet(false, true)) return
+        try {
+            if (!proxyGroupsMutex.tryLock()) return
+            try {
+                val genBefore = proxyGroupsGeneration.get()
+                val stateBefore = _state.value
+                if (!stateBefore.isRunning ||
+                    stateBefore.outboundMode == TunnelState.Mode.Direct ||
+                    hasActiveManualLatencyTest(stateBefore)
+                ) {
+                    return
+                }
+
+                val snapshot = queryProxyGroupsSnapshot()
+                currentCoroutineContext().ensureActive()
+
+                if (proxyGroupsGeneration.get() != genBefore) return
+
+                _state.update { s ->
+                    if (!s.isRunning ||
+                        s.outboundMode == TunnelState.Mode.Direct ||
+                        hasActiveManualLatencyTest(s) ||
+                        proxyGroupsGeneration.get() != genBefore
+                    ) {
+                        return@update s
+                    }
+                    val (nodeName, nodeDelay) = resolvePrimaryNode(
+                        names = snapshot.names,
+                        groups = snapshot.groups,
+                        mode = s.outboundMode,
+                        delays = s.singleNodeDelays,
+                    )
+                    if (s.proxyGroupNames == snapshot.names &&
+                        s.proxyGroups == snapshot.groups &&
+                        s.totalUniqueProxies == snapshot.uniqueProxies &&
+                        s.primaryNodeName == nodeName &&
+                        s.primaryNodeDelay == nodeDelay
+                    ) {
+                        return@update s
+                    }
+                    s.copy(
+                        proxyGroupNames = snapshot.names,
+                        proxyGroups = snapshot.groups,
+                        totalUniqueProxies = snapshot.uniqueProxies,
                         primaryNodeName = nodeName,
                         primaryNodeDelay = nodeDelay,
-                        runtimeStats = runtimeStats,
                     )
                 }
-            }.onFailure {
-                Log.w("Refresh clash state failed: ${it.message}", it)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Follow refresh proxy delays failed: ${e.message}", e)
+            } finally {
+                proxyGroupsMutex.unlock()
             }
+        } finally {
+            proxyDelayRefreshInFlight.set(false)
         }
     }
 
@@ -1634,17 +1748,24 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectProxy(groupName: String, proxyName: String) {
         uiStore.proxyLastGroup = groupName
+        proxyGroupsGeneration.incrementAndGet()
         viewModelScope.launch {
             runCatching {
                 val ok = withClash { patchSelector(groupName, proxyName) }
                 if (ok) {
+                    proxyGroupsGeneration.incrementAndGet()
                     if (prefs.closeConnectionsOnSwitch && _state.value.isRunning) {
                         runCatching { withClash { closeAllConnections() } }
                     }
-                    val updated = withClash { queryProxyGroup(groupName, uiStore.proxySort) }
+                    val updated = withClash { queryProxyGroup(groupName, uiStore.proxySort) }.normalized()
                     _state.update { s ->
                         val nextGroups = s.proxyGroups.toMutableMap().apply { put(groupName, updated) }
-                        val (nodeName, nodeDelay) = resolvePrimaryNode(s.proxyGroupNames, nextGroups)
+                        val (nodeName, nodeDelay) = resolvePrimaryNode(
+                            names = s.proxyGroupNames,
+                            groups = nextGroups,
+                            mode = s.outboundMode,
+                            delays = s.singleNodeDelays,
+                        )
                         s.copy(
                             proxyGroups = nextGroups,
                             primaryNodeName = nodeName,
@@ -1671,13 +1792,19 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 withClash { healthCheck(groupName) }
-                val updated = withClash { queryProxyGroup(groupName, uiStore.proxySort) }
+                val updated = withClash { queryProxyGroup(groupName, uiStore.proxySort) }.normalized()
+                proxyGroupsGeneration.incrementAndGet()
                 _state.update { s ->
                     val nextGroups = s.proxyGroups.toMutableMap().apply { put(groupName, updated) }
                     val clearedSingle = s.singleNodeDelays.toMutableMap().apply {
                         updated.proxies.forEach { remove(it.name) }
                     }
-                    val (nodeName, nodeDelay) = resolvePrimaryNode(s.proxyGroupNames, nextGroups)
+                    val (nodeName, nodeDelay) = resolvePrimaryNode(
+                        names = s.proxyGroupNames,
+                        groups = nextGroups,
+                        mode = s.outboundMode,
+                        delays = clearedSingle,
+                    )
                     s.copy(
                         proxyGroups = nextGroups,
                         singleNodeDelays = clearedSingle,
@@ -1714,11 +1841,19 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     s.copy(singleNodeDelays = nextMap)
                 }
                 // Also re-query group to keep kernel cache synchronized
-                val updated = runCatching { withClash { queryProxyGroup(groupName, uiStore.proxySort) } }.getOrNull()
+                val updated = runCatching {
+                    withClash { queryProxyGroup(groupName, uiStore.proxySort) }.normalized()
+                }.getOrNull()
                 if (updated != null) {
+                    proxyGroupsGeneration.incrementAndGet()
                     _state.update { s ->
                         val nextGroups = s.proxyGroups.toMutableMap().apply { put(groupName, updated) }
-                        val (nodeName, nodeDelay) = resolvePrimaryNode(s.proxyGroupNames, nextGroups)
+                        val (nodeName, nodeDelay) = resolvePrimaryNode(
+                            names = s.proxyGroupNames,
+                            groups = nextGroups,
+                            mode = s.outboundMode,
+                            delays = s.singleNodeDelays,
+                        )
                         s.copy(
                             proxyGroups = nextGroups,
                             primaryNodeName = nodeName,
@@ -2539,6 +2674,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        const val PROXY_DELAY_FOLLOW_INTERVAL_MS = 10_000L
         private const val REFRESH_ALL_THROTTLE_MS = 2_000L
         private const val MAX_IN_MEMORY_LOGS = 400
         private const val MAX_DAILY_LOG_BYTES = 20L * 1024L * 1024L

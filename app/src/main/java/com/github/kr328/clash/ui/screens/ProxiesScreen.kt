@@ -56,8 +56,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,6 +99,7 @@ import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -115,10 +120,12 @@ fun ProxiesScreen(
     onTestSingleNode: (groupName: String, proxyName: String) -> Unit,
     onSweepAll: () -> Unit,
     onRefresh: () -> Unit,
+    onFollowRefreshDelays: suspend () -> Unit,
     onUpdateProvider: (Provider) -> Unit,
     onSortChange: (ProxySort) -> Unit,
     onDensityChange: (ProxyRowDensity) -> Unit,
     onExcludeNotSelectableChange: (Boolean) -> Unit,
+    isScreenVisible: Boolean = true,
     isSheetClose: Boolean = false,
     showSheetGrabber: Boolean = false,
     headerDragModifier: Modifier = Modifier,
@@ -128,6 +135,8 @@ fun ProxiesScreen(
     val layout = LocalClashAdaptiveLayout.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestOnFollowRefreshDelays by rememberUpdatedState(onFollowRefreshDelays)
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var expandedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -137,6 +146,21 @@ fun ProxiesScreen(
 
     val visibleGroupNames = state.proxyGroupNames
     val isSearching = searchQuery.isNotBlank()
+    val shouldFollowDelays = isScreenVisible &&
+        state.isRunning &&
+        state.outboundMode != TunnelState.Mode.Direct
+
+    // Follow kernel background health-check history every 10s while proxy list is visible & STARTED
+    // (mirrors iOS NodesModel.followHealthChecksWhileVisible; read-only, never triggers active probes)
+    LaunchedEffect(lifecycleOwner, shouldFollowDelays) {
+        if (!shouldFollowDelays) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                latestOnFollowRefreshDelays()
+                delay(ClashViewModel.PROXY_DELAY_FOLLOW_INTERVAL_MS)
+            }
+        }
+    }
 
     // ClashPlatformLayout.proxiesKeepsOneGroupOpen = true on iOS (ClashProxiesView.swift:2842-2863;
     // HomePresentation.swift:799-803 globalToOpen opens GLOBAL in Global mode)
