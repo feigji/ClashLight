@@ -4,24 +4,18 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,361 +26,508 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Rule
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.kr328.clash.core.model.TunnelState
-import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.ui.components.ClashCard
-import com.github.kr328.clash.ui.components.ClashIconBadge
+import com.github.kr328.clash.ui.components.IosBounceColumn
+import com.github.kr328.clash.ui.components.IosMotion
+import com.github.kr328.clash.ui.components.LatencySpinningArc
 import com.github.kr328.clash.ui.components.TrafficSparkline
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
+import com.github.kr328.clash.ui.state.EgressIpState
 import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashColors
+import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Exact replica of iOS ClashHomeView (ClashClientUI/Features/Home/ClashHomeView.swift):
+ * - Pinned header with profile selector + 104x44pt capsule START/STOP button
+ * - Generous top breathing room (24pt phone / 40pt tablet landscape) & 24pt card spacing
+ * - Single-column full-width cards on BOTH phone portrait and tablet landscape (matching iPad screenshot)
+ * - iOS rubber-band overscroll bounce
+ * - Outbound Mode, Proxies, Rules, Traffic, External IP, LAN IP cards
+ */
 @Composable
 fun HomeScreen(
     state: ClashUiState,
-    listState: LazyListState = rememberLazyListState(),
     onToggleClash: () -> Unit,
     onSelectMode: (TunnelState.Mode) -> Unit,
-    onSelectProfile: (Profile) -> Unit,
-    onOpenProfiles: () -> Unit,
+    onOpenProfileCenter: () -> Unit,
     onOpenProxies: () -> Unit,
     onOpenRules: () -> Unit,
+    onCheckEgressIp: () -> Unit,
+    onRefreshLanIp: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
-    val haptic = LocalHapticFeedback.current
-    var showProfileSheet by rememberSaveable { mutableStateOf(false) }
 
-    ClashAdaptiveContainer(
-        maxWidth = layout.gridMaxWidth,
+    LaunchedEffect(Unit) {
+        onRefreshLanIp()
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.canvas),
     ) {
-        LazyColumn(
-            state = listState,
+        // Pinned Top Bar (ClashHomeView.swift:309-330)
+        Box(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .background(palette.canvas)
                 .statusBarsPadding(),
-            contentPadding = PaddingValues(
-                start = layout.horizontalPadding,
-                end = layout.horizontalPadding,
-                top = if (layout.isTabletLandscape) 20.dp else 14.dp,
-                bottom = layout.bottomBarClearance,
-            ),
-            verticalArrangement = Arrangement.spacedBy(layout.cardSpacing),
         ) {
-            item(key = "header") {
-                Column(modifier = Modifier.fillMaxWidth()) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = layout.horizontalPadding,
+                            end = layout.horizontalPadding,
+                            top = ClashMetrics.SpacingSection,
+                            bottom = if (layout.isTabletLandscape) ClashMetrics.SpacingCompact else ClashMetrics.SpacingTight,
+                        ),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { showProfileSheet = true }
-                                .padding(vertical = 4.dp, horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ClashIconBadge(
-                                icon = Icons.Rounded.FolderSpecial,
-                                backgroundColor = palette.accent,
-                                size = if (layout.isTabletLandscape) 36.dp else 32.dp,
-                                iconSize = if (layout.isTabletLandscape) 21.dp else 19.dp,
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = state.activeProfile?.name ?: "未选择配置",
-                                color = palette.textPrimary,
-                                fontSize = layout.sp(22f),
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "切换配置",
-                                tint = palette.textSecondary,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
+                        ProfileHeaderButton(
+                            profileName = state.activeProfile?.name ?: "选择配置",
+                            onClick = onOpenProfileCenter,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(ClashMetrics.SpacingCompact))
                         PrimaryToggleButton(
                             isRunning = state.isRunning,
                             isTransitioning = state.isTransitioning,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleClash()
-                            },
+                            onClick = onToggleClash,
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    val statusLine = buildStatusLine(state)
-                    Text(
-                        text = statusLine,
-                        color = palette.textSecondary,
-                        fontSize = layout.sp(14f),
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 2.dp),
-                    )
-                }
-            }
-
-            if (layout.isTabletLandscape) {
-                item(key = "tablet_row_primary") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(layout.cardSpacing),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            OutboundModeCard(
-                                currentMode = state.outboundMode,
-                                onSelectMode = { mode ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectMode(mode)
-                                },
-                            )
-                        }
-                        Box(modifier = Modifier.weight(1f)) {
-                            TrafficCard(state = state)
-                        }
+                    // On iPad/Regular, connection status stays pinned in header (ClashHomeView.swift:312-322)
+                    if (layout.isTabletLandscape) {
+                        Spacer(modifier = Modifier.height(ClashMetrics.SpacingRow))
+                        ConnectionStatusLine(state = state)
                     }
                 }
+            }
+        }
 
-                item(key = "tablet_row_secondary") {
-                    Row(
+        // Scrollable single-column card stack with iOS rubber-band bounce
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding),
+                ) {
+                    if (!layout.isTabletLandscape) {
+                        // Phone compact: generous breathing space then scrolling status line (1000005941_0_rrd5.png)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        ConnectionStatusLine(state = state)
+                        Spacer(modifier = Modifier.height(ClashMetrics.SpacingStandard))
+                    } else {
+                        Spacer(modifier = Modifier.height(layout.homeContentTopInset))
+                    }
+
+                    // Single-column full-width card stack (spacing = 24pt, ClashHomeView.swift:250)
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(layout.cardSpacing),
-                        verticalAlignment = Alignment.Top,
+                        verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
                     ) {
-                        Box(modifier = Modifier.weight(1f)) {
+                        OutboundModeCard(
+                            currentMode = state.outboundMode,
+                            onSelectMode = onSelectMode,
+                        )
+
+                        // ClashHomeCatalog.swift:83-89: Direct mode hides Proxies & Rules; Global hides Rules
+                        if (state.outboundMode != TunnelState.Mode.Direct) {
                             ProxiesSummaryCard(
-                                totalProxies = state.totalUniqueProxies,
-                                groupNames = state.proxyGroupNames,
-                                isRunning = state.isRunning,
+                                state = state,
                                 onClick = onOpenProxies,
                             )
                         }
-                        Box(modifier = Modifier.weight(1f)) {
+
+                        if (state.outboundMode == TunnelState.Mode.Rule) {
                             RulesSummaryCard(
                                 state = state,
                                 onClick = onOpenRules,
                             )
                         }
+
+                        TrafficCard(state = state)
+
+                        ExternalIpCard(
+                            isRunning = state.isRunning,
+                            egress = state.egressIp,
+                            onRefresh = onCheckEgressIp,
+                        )
+
+                        LanIpCard(
+                            lanIp = state.lanIp,
+                            interfaceLabel = state.lanInterfaceLabel,
+                            onRefresh = onRefreshLanIp,
+                        )
                     }
-                }
-            } else {
-                item(key = "outbound_mode") {
-                    OutboundModeCard(
-                        currentMode = state.outboundMode,
-                        onSelectMode = { mode ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectMode(mode)
-                        },
-                    )
-                }
 
-                item(key = "proxies_card") {
-                    ProxiesSummaryCard(
-                        totalProxies = state.totalUniqueProxies,
-                        groupNames = state.proxyGroupNames,
-                        isRunning = state.isRunning,
-                        onClick = onOpenProxies,
-                    )
-                }
-
-                item(key = "rules_card") {
-                    RulesSummaryCard(
-                        state = state,
-                        onClick = onOpenRules,
-                    )
-                }
-
-                item(key = "traffic_card") {
-                    TrafficCard(state = state)
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
                 }
             }
         }
     }
+}
 
-    if (showProfileSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showProfileSheet = false },
-            sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            containerColor = palette.card,
+/**
+ * Matches iOS profileButton (ClashHomeView.swift:353-405):
+ * Sparkles/stack icon (tint) + title2 bold (22sp) + chevronDown (secondary).
+ */
+@Composable
+private fun ProfileHeaderButton(
+    profileName: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalClashPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(palette.accent),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "切换配置",
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary,
-                    )
-                    TextButton(
-                        onClick = {
-                            showProfileSheet = false
-                            onOpenProfiles()
-                        },
-                    ) {
-                        Text("管理全部配置", color = palette.accent, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(ClashMetrics.SpacingCompact))
+        Text(
+            text = profileName,
+            color = palette.textPrimary,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.3).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.Rounded.KeyboardArrowDown,
+            contentDescription = "打开配置中心",
+            tint = palette.textSecondary,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
 
-                if (state.profiles.isEmpty()) {
+/**
+ * Matches iOS primaryAction (ClashHomeView.swift:657-722, 1022-1091):
+ * Fixed 104x44pt capsule, .green when running ("停止"), app accent when stopped ("启动").
+ */
+@Composable
+private fun PrimaryToggleButton(
+    isRunning: Boolean,
+    isTransitioning: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            isTransitioning -> palette.raisedFill
+            isRunning -> ClashColors.StatusGreen
+            else -> palette.accent
+        },
+        animationSpec = tween(220),
+        label = "primaryBtnBg",
+    )
+
+    Surface(
+        modifier = Modifier
+            .width(104.dp)
+            .height(ClashMetrics.MinimumHitTarget)
+            .clip(CircleShape)
+            .clickable(enabled = !isTransitioning, onClick = onClick),
+        shape = CircleShape,
+        color = containerColor,
+        shadowElevation = 0.dp,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (isTransitioning) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    color = palette.textSecondary,
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Text(
+                    text = if (isRunning) "停止" else "启动",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Matches iOS ClashHomeConnectionStatus (ClashHomeView.swift:447-482, 1203-1244):
+ * .subheadline (15sp), .secondary, monospaced digits, " · " separator.
+ */
+@Composable
+private fun ConnectionStatusLine(state: ClashUiState) {
+    val palette = LocalClashPalette.current
+    val statusText = remember(
+        state.isRunning,
+        state.activeProfile,
+        state.primaryNodeName,
+        state.primaryNodeDelay,
+        state.elapsedText,
+    ) {
+        if (!state.isRunning) {
+            if (state.activeProfile == null) "未选择配置" else "未连接"
+        } else {
+            buildList {
+                state.activeProfile?.name?.takeIf { it.isNotBlank() }?.let { add(it) }
+                state.primaryNodeName?.takeIf { it.isNotBlank() }?.let { add(it) }
+                state.primaryNodeDelay?.let { add("$it ms") }
+                add(state.elapsedText)
+            }.joinToString(" · ")
+        }
+    }
+
+    Text(
+        text = statusText,
+        color = palette.textSecondary,
+        fontSize = 14.5.sp,
+        fontWeight = FontWeight.Normal,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun HomeCardHeader(
+    icon: ImageVector,
+    title: String,
+    tint: Color = LocalClashPalette.current.textPrimary,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // ClashGlyphSlot minWidth = 26pt (ClashHomeView.swift:1348-1355)
+        Box(
+            modifier = Modifier.width(26.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            AnimatedContent(
+                targetState = icon,
+                transitionSpec = {
+                    fadeIn(IosMotion.symbolCrossfadeTween()) togetherWith
+                        fadeOut(IosMotion.symbolCrossfadeTween())
+                },
+                label = "cardHeaderIcon",
+            ) { currentIcon ->
+                Icon(
+                    imageVector = currentIcon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(ClashMetrics.SpacingCompact))
+        Text(
+            text = title,
+            color = tint,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        trailing?.invoke()
+    }
+}
+
+private data class ModeOption(
+    val mode: TunnelState.Mode,
+    val title: String,
+    val subtitle: String,
+)
+
+private val OutboundModeOptions = listOf(
+    ModeOption(TunnelState.Mode.Global, "全局", "全部流量走所选代理"),
+    ModeOption(TunnelState.Mode.Rule, "规则", "按配置的规则转发流量"),
+    ModeOption(TunnelState.Mode.Direct, "直连", "所有流量直接连接目标"),
+)
+
+/**
+ * Matches iOS ClashHomeRoutingCard spacious style (ClashHomeView.swift:2225-2418):
+ * - Top padding 16pt, header padded horizontal 16pt, accent tint, dynamic mode icon
+ * - 3 full-bleed rows with smooth spring-sliding selection band (response=0.36, damping=0.82)
+ * - Title: 20sp Bold (selected, accent) / SemiBold (unselected, primary)
+ * - Subtitle: 13sp secondary, shown only on selected row
+ */
+@Composable
+private fun OutboundModeCard(
+    currentMode: TunnelState.Mode,
+    onSelectMode: (TunnelState.Mode) -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    val density = LocalDensity.current
+    val modeIcon = when (currentMode) {
+        TunnelState.Mode.Global -> Icons.Rounded.CallMerge
+        TunnelState.Mode.Direct -> Icons.AutoMirrored.Rounded.CompareArrows
+        else -> Icons.AutoMirrored.Rounded.AltRoute
+    }
+    val selectedIndex = OutboundModeOptions.indexOfFirst { it.mode == currentMode }.coerceAtLeast(0)
+
+    var rowHeights by remember { mutableIntStateOf(0) }
+    val measuredRowHeights = remember { IntArray(OutboundModeOptions.size) }
+    var layoutTick by remember { mutableIntStateOf(0) }
+
+    val targetOffsetPx = remember(selectedIndex, layoutTick) {
+        var acc = 0
+        for (i in 0 until selectedIndex) {
+            acc += measuredRowHeights[i]
+        }
+        acc
+    }
+    val targetHeightPx = remember(selectedIndex, layoutTick) {
+        measuredRowHeights[selectedIndex].takeIf { it > 0 } ?: rowHeights
+    }
+    val bandOffset by animateDpAsState(
+        targetValue = with(density) { targetOffsetPx.toDp() },
+        animationSpec = IosMotion.outboundBandSpring(),
+        label = "modeBandOffset",
+    )
+    val bandHeight by animateDpAsState(
+        targetValue = with(density) { targetHeightPx.toDp() },
+        animationSpec = IosMotion.outboundBandSpring(),
+        label = "modeBandHeight",
+    )
+
+    ClashCard(cornerRadius = ClashMetrics.RadiusHomeCard) {
+        Column(modifier = Modifier.padding(top = ClashMetrics.SpacingStandard, bottom = 6.dp)) {
+            Box(modifier = Modifier.padding(horizontal = ClashMetrics.SpacingStandard)) {
+                HomeCardHeader(
+                    icon = modeIcon,
+                    title = "出站模式",
+                    tint = palette.accent,
+                )
+            }
+            Spacer(modifier = Modifier.height(ClashMetrics.SpacingStandard))
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // Full-bleed sliding selection band (matchedGeometryEffect replica)
+                if (targetHeightPx > 0) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 28.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "还没有任何订阅配置",
-                                color = palette.textSecondary,
-                                fontSize = 15.sp,
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = palette.accent,
-                                modifier = Modifier.clickable {
-                                    showProfileSheet = false
-                                    onOpenProfiles()
-                                },
-                            ) {
-                                Text(
-                                    text = "去导入订阅",
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        items(state.profiles, key = { it.uuid }) { profile ->
-                            val isSelected = profile.uuid == state.activeProfile?.uuid
-                            val isSwitching = profile.uuid == state.switchingProfileId
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isSelected) palette.canvas else Color.Transparent)
-                                    .clickable {
-                                        onSelectProfile(profile)
-                                        showProfileSheet = false
+                            .offset(y = bandOffset)
+                            .height(bandHeight)
+                            .background(palette.modeBand),
+                    )
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    OutboundModeOptions.forEachIndexed { idx, option ->
+                        val isSelected = option.mode == currentMode
+                        val titleColor by animateColorAsState(
+                            targetValue = if (isSelected) palette.accent else palette.textPrimary,
+                            animationSpec = tween(180),
+                            label = "modeTitleColor",
+                        )
+                        val interactionSource = remember { MutableInteractionSource() }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { size ->
+                                    if (measuredRowHeights[idx] != size.height) {
+                                        measuredRowHeights[idx] = size.height
+                                        rowHeights = size.height
+                                        layoutTick++
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = profile.name,
-                                        color = if (isSelected) palette.accent else palette.textPrimary,
-                                        fontSize = 16.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = when {
-                                            !profile.imported -> "未提交"
-                                            profile.type == Profile.Type.Url -> "订阅链接"
-                                            profile.type == Profile.Type.File -> "本地文件"
-                                            else -> "外部配置"
-                                        },
-                                        color = palette.textSecondary,
-                                        fontSize = 12.sp,
-                                    )
                                 }
-                                if (isSwitching) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = palette.accent,
-                                    )
-                                } else if (isSelected) {
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    onClick = { onSelectMode(option.mode) },
+                                )
+                                .padding(
+                                    horizontal = ClashMetrics.SpacingStandard,
+                                    vertical = ClashMetrics.SpacingRow,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier.width(24.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (isSelected) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = "已选中",
@@ -395,6 +536,27 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                            Spacer(modifier = Modifier.width(ClashMetrics.SpacingCompact))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = option.title,
+                                    color = titleColor,
+                                    fontSize = 20.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                )
+                                AnimatedVisibility(
+                                    visible = isSelected,
+                                    enter = fadeIn(tween(180)) + expandVertically(IosMotion.outboundBandSpring()),
+                                    exit = fadeOut(tween(120)) + shrinkVertically(IosMotion.outboundBandSpring()),
+                                ) {
+                                    Text(
+                                        text = option.subtitle,
+                                        color = palette.textSecondary,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(top = 3.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -403,354 +565,302 @@ fun HomeScreen(
     }
 }
 
-private fun buildStatusLine(state: ClashUiState): String {
-    if (!state.isRunning) {
-        val profileName = state.activeProfile?.name
-        return if (profileName != null) {
-            "$profileName · 未运行 · 点击启动或下拉磁贴开启"
-        } else {
-            "未运行 · 请先点击上方导入配置"
-        }
-    }
-    val parts = mutableListOf<String>()
-    state.activeProfile?.name?.let { parts.add(it) }
-    state.primaryNodeName?.let { parts.add(it) }
-    state.primaryNodeDelay?.let { parts.add("$it ms") }
-    parts.add(state.elapsedText)
-    return parts.joinToString(" · ")
-}
-
-@Composable
-private fun PrimaryToggleButton(
-    isRunning: Boolean,
-    isTransitioning: Boolean,
-    onClick: () -> Unit,
-) {
-    val palette = LocalClashPalette.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.95f else 1f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
-        label = "toggleScale",
-    )
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            isTransitioning -> Color(0xFFD1D1D6)
-            isRunning -> ClashColors.StatusGreen
-            else -> palette.accent
-        },
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 350f),
-        label = "toggleColor",
-    )
-
-    Surface(
-        modifier = Modifier
-            .widthIn(min = 104.dp)
-            .height(44.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(CircleShape)
-            .clickable(
-                enabled = !isTransitioning,
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
-        shape = CircleShape,
-        color = bgColor,
-        shadowElevation = 2.dp,
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 24.dp),
-        ) {
-            AnimatedContent(
-                targetState = Triple(isRunning, isTransitioning, if (isRunning) "停止" else "启动"),
-                transitionSpec = {
-                    (fadeIn(tween(160)) + scaleIn(initialScale = 0.92f, animationSpec = tween(160))) togetherWith
-                        (fadeOut(tween(120)) + scaleOut(targetScale = 0.92f, animationSpec = tween(120)))
-                },
-                label = "toggleContent",
-            ) { (_, transitioning, label) ->
-                if (transitioning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.2.dp,
-                        color = Color.White,
-                    )
-                } else {
-                    Text(
-                        text = label,
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OutboundModeCard(
-    currentMode: TunnelState.Mode,
-    onSelectMode: (TunnelState.Mode) -> Unit,
-) {
-    val palette = LocalClashPalette.current
-    val layout = LocalClashAdaptiveLayout.current
-    val modes = listOf(
-        Triple(TunnelState.Mode.Global, "全局", "所有流量均经由代理转发"),
-        Triple(TunnelState.Mode.Rule, "规则", "按配置的规则转发流量"),
-        Triple(TunnelState.Mode.Direct, "直连", "所有流量直接连接目标地址"),
-    )
-    val selectedIndex = modes.indexOfFirst { it.first == currentMode }.let { if (it < 0) 1 else it }
-
-    ClashCard(cornerRadius = layout.cardCornerRadius) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.AltRoute,
-                contentDescription = null,
-                tint = palette.accent,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "出站模式",
-                color = palette.accent,
-                fontSize = layout.sp(16f),
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-
-        modes.forEachIndexed { idx, (mode, title, subtitle) ->
-            val isSelected = idx == selectedIndex
-            val rowBg by animateColorAsState(
-                targetValue = if (isSelected) palette.selectedHighlight else Color.Transparent,
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = 300f),
-                label = "modeRowBg",
-            )
-            val titleColor by animateColorAsState(
-                targetValue = if (isSelected) palette.accent else palette.textPrimary,
-                animationSpec = tween(160),
-                label = "modeTitleColor",
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(rowBg)
-                    .clickable { onSelectMode(mode) }
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier.width(30.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = isSelected,
-                            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.7f, animationSpec = spring(0.82f, 320f)),
-                            exit = fadeOut(tween(100)),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "当前选中",
-                                tint = palette.accent,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            color = titleColor,
-                            fontSize = 20.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        )
-                        AnimatedVisibility(
-                            visible = isSelected,
-                            enter = fadeIn(tween(180)) + expandVertically(spring(dampingRatio = 0.82f, stiffness = 300f)),
-                            exit = fadeOut(tween(120)) + shrinkVertically(spring(dampingRatio = 0.82f, stiffness = 300f)),
-                        ) {
-                            Text(
-                                text = subtitle,
-                                color = palette.textSecondary,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(top = 3.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (idx < modes.lastIndex && !isSelected && idx + 1 != selectedIndex) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 48.dp, end = 18.dp),
-                    thickness = 0.5.dp,
-                    color = palette.divider,
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-    }
-}
-
+/**
+ * Matches iOS ClashHomeDomainCountCard for Proxies (ClashHomeView.swift:2443-2603).
+ */
 @Composable
 private fun ProxiesSummaryCard(
-    totalProxies: Int,
-    groupNames: List<String>,
-    isRunning: Boolean,
+    state: ClashUiState,
     onClick: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
-    val layout = LocalClashAdaptiveLayout.current
-    ClashCard(cornerRadius = layout.cardCornerRadius, onClick = onClick) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = if (layout.isTabletLandscape) 18.dp else 16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Dns,
-                    contentDescription = null,
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(19.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "代理",
-                    color = palette.textPrimary,
-                    fontSize = layout.sp(17f),
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = palette.textTertiary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+    val previewNames = remember(state.proxyGroupNames, state.proxyGroups) {
+        val list = state.proxyGroupNames.take(3).map { name ->
+            val now = state.proxyGroups[name]?.now?.takeIf { it.isNotBlank() }
+            if (now != null && name != now) "$name · $now" else name
+        }
+        list.joinToString(" · ")
+    }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    text = "$totalProxies",
-                    color = palette.textPrimary,
-                    fontSize = layout.sp(24f),
-                    fontWeight = FontWeight.Bold,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "个代理",
-                    color = palette.textSecondary,
-                    fontSize = layout.sp(14f),
-                    modifier = Modifier.padding(bottom = 2.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "${groupNames.size} 分组",
-                    color = palette.textSecondary,
-                    fontSize = layout.sp(14f),
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    modifier = Modifier.padding(bottom = 2.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            val groupLine = when {
-                groupNames.isNotEmpty() -> groupNames.take(5).joinToString(" · ")
-                isRunning -> "正在加载策略组…"
-                else -> "启动后可选择节点与测速"
-            }
-            Text(
-                text = groupLine,
-                color = palette.textSecondary,
-                fontSize = layout.sp(13f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    ClashCard(
+        cornerRadius = ClashMetrics.RadiusHomeCard,
+        onClick = onClick,
+    ) {
+        Column(
+            modifier = Modifier.padding(ClashMetrics.SpacingStandard),
+            verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingCompact),
+        ) {
+            HomeCardHeader(
+                icon = Icons.Rounded.Dns,
+                title = "代理",
+                trailing = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = palette.textTertiary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
             )
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingCompact),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = state.totalUniqueProxies.toString(),
+                        color = palette.textPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "个代理",
+                        color = palette.textSecondary,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                    )
+                }
+                Text(
+                    text = "${state.proxyGroupNames.size} 分组",
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+            }
+            if (previewNames.isNotBlank()) {
+                Text(
+                    text = previewNames,
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
+/**
+ * Matches iOS ClashHomeDomainCountCard for Rules (ClashHomeView.swift:2545-2563).
+ */
 @Composable
 private fun RulesSummaryCard(
     state: ClashUiState,
     onClick: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
-    val layout = LocalClashAdaptiveLayout.current
     val summary = state.rulesSummary
     val ruleCount = summary.rules.size
-    val providerCount = summary.ruleProviderCount
+    val subtitle = "规则方案 $ruleCount 条 · 规则集 ${summary.ruleProviderCount} 组 · $ruleCount 条规则"
 
-    ClashCard(cornerRadius = layout.cardCornerRadius, onClick = onClick) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = if (layout.isTabletLandscape) 18.dp else 16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Rule,
-                    contentDescription = null,
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(19.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "规则",
-                    color = palette.textPrimary,
-                    fontSize = layout.sp(17f),
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = palette.textTertiary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
+    ClashCard(
+        cornerRadius = ClashMetrics.RadiusHomeCard,
+        onClick = onClick,
+    ) {
+        Column(
+            modifier = Modifier.padding(ClashMetrics.SpacingStandard),
+            verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingCompact),
+        ) {
+            HomeCardHeader(
+                icon = Icons.Rounded.Rule,
+                title = "规则",
+                trailing = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = palette.textTertiary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+            )
             Text(
                 text = summary.schemeName,
                 color = palette.textPrimary,
-                fontSize = layout.sp(22f),
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            val subtitle = if (ruleCount > 0 || providerCount > 0) {
-                "规则方案 $ruleCount 条 · 规则集 $providerCount 组 · 共 $ruleCount 条规则"
-            } else if (state.activeProfile == null) {
-                "导入配置后自动解析规则条数"
-            } else {
-                "规则方案 0 条 · 点进查看说明"
-            }
             Text(
                 text = subtitle,
                 color = palette.textSecondary,
-                fontSize = layout.sp(13f),
-                style = TextStyle(fontFeatureSettings = "tnum"),
+                fontSize = 13.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Matches iOS ClashHomeTrafficCard (ClashHomeView.swift:1395-1677):
+ * Padding 16pt, spacing 16pt, Upload (.green) / Download (.blue), 34pt sparkline.
+ */
+@Composable
+private fun TrafficCard(state: ClashUiState) {
+    val palette = LocalClashPalette.current
+
+    ClashCard(cornerRadius = ClashMetrics.RadiusHomeCard) {
+        Column(
+            modifier = Modifier.padding(ClashMetrics.SpacingStandard),
+            verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingStandard),
+        ) {
+            HomeCardHeader(
+                icon = Icons.Rounded.MonitorHeart,
+                title = "流量",
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingRow),
+            ) {
+                TrafficMetricColumn(
+                    icon = Icons.Rounded.ArrowUpward,
+                    iconTint = ClashColors.StatusGreen,
+                    label = "上传",
+                    speed = TrafficFormat.formatSpeed(state.uploadSpeedBytes, state.speedUnit),
+                    total = "${TrafficFormat.formatBytes(state.uploadTotalBytes)} 累计",
+                    modifier = Modifier.weight(1f),
+                )
+                TrafficMetricColumn(
+                    icon = Icons.Rounded.ArrowDownward,
+                    iconTint = ClashColors.StatusBlue,
+                    label = "下载",
+                    speed = TrafficFormat.formatSpeed(state.downloadSpeedBytes, state.speedUnit),
+                    total = "${TrafficFormat.formatBytes(state.downloadTotalBytes)} 累计",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            TrafficSparkline(
+                uploadSamples = state.uploadHistory,
+                downloadSamples = state.downloadHistory,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrafficMetricColumn(
+    icon: ImageVector,
+    iconTint: Color,
+    label: String,
+    speed: String,
+    total: String,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalClashPalette.current
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingTight),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                color = palette.textSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Text(
+            text = speed,
+            color = palette.textPrimary,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = total,
+            color = palette.textTertiary,
+            fontSize = 12.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Matches iOS ClashHomeExternalIPCard (ClashHomeView.swift:1695-1858):
+ * Shows public exit IP queried over active tunnel, or "—" when disconnected / unavailable.
+ */
+@Composable
+private fun ExternalIpCard(
+    isRunning: Boolean,
+    egress: EgressIpState,
+    onRefresh: () -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    val detailText = when {
+        !isRunning -> "启动连接后查看出口 IP"
+        egress.isChecking -> "正在查询…"
+        !egress.error.isNullOrBlank() -> egress.error
+        else -> listOfNotNull(egress.country, egress.isp).joinToString(" · ")
+            .ifBlank { if (egress.address != null) "当前代理出口" else "点击右上角刷新查询" }
+    }
+
+    ClashCard(cornerRadius = ClashMetrics.RadiusHomeCard) {
+        Column(
+            modifier = Modifier.padding(ClashMetrics.SpacingStandard),
+            verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingCompact),
+        ) {
+            HomeCardHeader(
+                icon = Icons.Rounded.Public,
+                title = "出口 IP",
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!isRunning) {
+                            Text(
+                                text = "未连接",
+                                color = palette.textSecondary,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
+                        if (egress.isChecking) {
+                            Box(
+                                modifier = Modifier.size(32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LatencySpinningArc(size = 16.dp, color = palette.accent)
+                            }
+                        } else {
+                            IconButton(
+                                onClick = onRefresh,
+                                enabled = isRunning,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "刷新出口 IP",
+                                    tint = if (isRunning) palette.accent else palette.textTertiary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+            Text(
+                text = if (isRunning) (egress.address ?: "—") else "—",
+                color = if (isRunning && egress.address != null) palette.textPrimary else palette.textSecondary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = detailText,
+                color = palette.textSecondary,
+                fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -758,108 +868,68 @@ private fun RulesSummaryCard(
     }
 }
 
+/**
+ * Matches iOS ClashHomeLANIPCard (ClashHomeView.swift:1969-2055):
+ * Reads device's active local network interface IPv4 address.
+ */
 @Composable
-private fun TrafficCard(state: ClashUiState) {
+private fun LanIpCard(
+    lanIp: String?,
+    interfaceLabel: String?,
+    onRefresh: () -> Unit,
+) {
     val palette = LocalClashPalette.current
-    val layout = LocalClashAdaptiveLayout.current
-    val upSpeed = TrafficFormat.formatSpeed(state.uploadSpeedBytes, state.speedUnit)
-    val downSpeed = TrafficFormat.formatSpeed(state.downloadSpeedBytes, state.speedUnit)
-    val upTotal = TrafficFormat.formatBytes(state.uploadTotalBytes)
-    val downTotal = TrafficFormat.formatBytes(state.downloadTotalBytes)
 
-    ClashCard(cornerRadius = layout.cardCornerRadius) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = if (layout.isTabletLandscape) 18.dp else 16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.MonitorHeart,
-                    contentDescription = null,
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(19.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "流量",
-                    color = palette.textPrimary,
-                    fontSize = layout.sp(17f),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
+    ClashCard(cornerRadius = ClashMetrics.RadiusHomeCard) {
+        Column(
+            modifier = Modifier.padding(ClashMetrics.SpacingStandard),
+            verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingCompact),
+        ) {
+            HomeCardHeader(
+                icon = Icons.Rounded.Lan,
+                title = "局域网 IP",
+                trailing = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = "上传",
-                            tint = ClashColors.StatusGreen,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "上传",
-                            color = palette.textSecondary,
-                            fontSize = layout.sp(14f),
-                        )
+                        if (lanIp == null) {
+                            Text(
+                                text = "未接入局域网",
+                                color = palette.textSecondary,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "刷新局域网 IP",
+                                tint = palette.accent,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = upSpeed,
-                        color = palette.textPrimary,
-                        fontSize = layout.sp(22f),
-                        fontWeight = FontWeight.Bold,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "$upTotal 累计",
-                        color = palette.textSecondary,
-                        fontSize = layout.sp(13f),
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowDownward,
-                            contentDescription = "下载",
-                            tint = ClashColors.StatusBlue,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "下载",
-                            color = palette.textSecondary,
-                            fontSize = layout.sp(14f),
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = downSpeed,
-                        color = palette.textPrimary,
-                        fontSize = layout.sp(22f),
-                        fontWeight = FontWeight.Bold,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "$downTotal 累计",
-                        color = palette.textSecondary,
-                        fontSize = layout.sp(13f),
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            TrafficSparkline(
-                uploadSamples = state.uploadHistory,
-                downloadSamples = state.downloadHistory,
+                },
+            )
+            Text(
+                text = lanIp ?: "—",
+                color = if (lanIp != null) palette.textPrimary else palette.textSecondary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (lanIp != null) {
+                    interfaceLabel?.let { "本设备 · $it" } ?: "本设备"
+                } else {
+                    "请连接 Wi-Fi 或开启个人热点"
+                },
+                color = palette.textSecondary,
+                fontSize = 13.sp,
+                maxLines = 1,
             )
         }
     }

@@ -23,13 +23,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Rule
@@ -54,7 +53,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.github.kr328.clash.ui.theme.ClashColors
+import com.github.kr328.clash.ui.components.ClashCatCircleIcon
+import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
 
 enum class ClashShellLayoutMode {
@@ -74,105 +74,86 @@ data class ClashAdaptiveLayout(
     val isTabletLandscape: Boolean
         get() = mode == ClashShellLayoutMode.TabletLandscape
 
-    /** Tablet held in portrait (wide & tall, but portrait -> keeps phone bottom capsule + 1-col). */
+    /** Tablet held in portrait (keeps phone layout per requirement). */
     val isTabletPortrait: Boolean
         get() = !isTabletLandscape && windowWidth >= 600.dp && windowHeight >= 600.dp
 
-    /** Compact shell with wide viewport (tablet portrait or phone landscape) needing max card width. */
     val isWideCompact: Boolean
         get() = !isTabletLandscape && windowWidth >= 600.dp
 
-    /** Matches iOS ClashTheme.Regular.Sidebar (min 220, default 256, max 272). */
+    /** ClashTheme.Regular.Sidebar.width = 256pt (ClashTheme.swift:208). */
     val sidebarWidth: Dp
-        get() = when {
-            windowWidth >= 960.dp -> 256.dp
-            else -> 236.dp
-        }
+        get() = ClashMetrics.SidebarWidth
 
-    /** Centered envelope width for 2-column dashboard / proxy node grids. */
-    val gridMaxWidth: Dp
+    /** ClashTheme.Regular.Detail.maximumContentWidth = 1120pt (ClashTheme.swift:221). */
+    val detailMaxWidth: Dp
         get() = when {
-            isTabletLandscape -> 980.dp
+            isTabletLandscape -> ClashMetrics.DetailMaxWidth
             isWideCompact -> 680.dp
             else -> Dp.Unspecified
         }
 
-    /** Centered envelope width for single-column grouped settings / rule / profile lists. */
-    val listMaxWidth: Dp
-        get() = when {
-            isTabletLandscape -> 800.dp
-            isWideCompact -> 660.dp
-            else -> Dp.Unspecified
-        }
+    val gridMaxWidth: Dp
+        get() = detailMaxWidth
 
+    val listMaxWidth: Dp
+        get() = detailMaxWidth
+
+    /**
+     * ClashTheme.Regular.Detail.horizontalInset = 56pt on iPad landscape (ClashTheme.swift:222),
+     * ClashTheme.Spacing.standard = 16pt on phone (ClashTheme.swift:17).
+     */
     val horizontalPadding: Dp
         get() = when {
-            isTabletLandscape -> 28.dp
-            isWideCompact -> 20.dp
-            else -> 16.dp
+            isTabletLandscape -> ClashMetrics.DetailHorizontalInset
+            isWideCompact -> 24.dp
+            else -> ClashMetrics.SpacingStandard
         }
 
+    /** ClashTheme.Spacing.section = 24pt (ClashTheme.swift:18, ClashHomeView.swift:250). */
     val sectionSpacing: Dp
-        get() = when {
-            isTabletLandscape -> 22.dp
-            isTabletPortrait -> 20.dp
-            else -> 18.dp
-        }
+        get() = ClashMetrics.SpacingSection
 
+    /** ClashTheme.Spacing.section = 24pt between home primary cards. */
     val cardSpacing: Dp
-        get() = when {
-            isTabletLandscape -> 16.dp
-            isTabletPortrait -> 16.dp
-            else -> 14.dp
-        }
+        get() = ClashMetrics.SpacingSection
 
-    /** Matches iOS ClashTheme.Radius.card (26 on modern regular, 24 on compact). */
+    /** ClashHomeView.swift:292-298: contentTopInset = 48pt (iPad) / 24pt (phone). */
+    val homeContentTopInset: Dp
+        get() = if (isTabletLandscape) 40.dp else 24.dp
+
+    /** ClashTheme.Radius.liquidGlassCard = 24pt for Home primary cards. */
     val cardCornerRadius: Dp
-        get() = if (isTabletLandscape) 26.dp else 24.dp
+        get() = ClashMetrics.RadiusHomeCard
 
-    /** Matches iOS ClashTheme.Regular.Detail.destinationRowMinHeight (64-68 vs compact 56). */
+    /** ClashTheme.Radius.groupedSection = 26pt for grouped cards (ClashTheme.swift:141). */
+    val groupedCardCornerRadius: Dp
+        get() = ClashMetrics.RadiusGroupedCard
+
+    /** ClashProductCardMetrics.rowHeight: 52pt compact / 56pt regular (ClashProductRootPage.swift:891). */
     val rowMinHeight: Dp
-        get() = when {
-            isTabletLandscape -> 64.dp
-            isTabletPortrait -> 58.dp
-            else -> 56.dp
-        }
+        get() = if (isTabletLandscape) 56.dp else 52.dp
 
     val rowHorizontalPadding: Dp
-        get() = if (isTabletLandscape) 18.dp else 16.dp
+        get() = ClashMetrics.SpacingStandard
 
+    /** ClashTheme.Layout.destinationRowIconSize = 29pt (ClashTheme.swift:281). */
     val iconBadgeSize: Dp
-        get() = when {
-            isTabletLandscape -> 34.dp
-            isTabletPortrait -> 32.dp
-            else -> 30.dp
-        }
+        get() = ClashMetrics.IconWellSize
 
     val iconBadgeGlyphSize: Dp
-        get() = when {
-            isTabletLandscape -> 20.dp
-            isTabletPortrait -> 19.dp
-            else -> 18.dp
-        }
+        get() = 17.dp
 
     val textScale: Float
-        get() = when {
-            isTabletLandscape -> 1.07f
-            isTabletPortrait -> 1.03f
-            else -> 1.0f
-        }
+        get() = if (isTabletLandscape) 1.03f else 1.0f
 
     val bottomBarClearance: Dp
-        get() = if (isTabletLandscape) 32.dp else 112.dp
+        get() = if (isTabletLandscape) 36.dp else 110.dp
 
     fun sp(baseSp: Float): TextUnit = (baseSp * textScale).sp
 }
 
 fun computeClashAdaptiveLayout(maxWidth: Dp, maxHeight: Dp): ClashAdaptiveLayout {
-    // Tablet landscape requires BOTH:
-    // 1. Expanded width (widthDp >= 840.dp, Material 3 Expanded breakpoint)
-    // 2. Non-compact height (heightDp >= 480.dp, excludes tall phones in landscape ~360-430dp)
-    // 3. Landscape window geometry (maxWidth > maxHeight, excludes portrait tablets & split-screen)
     val isTabletLandscape = maxWidth >= 840.dp && maxHeight >= 480.dp && maxWidth > maxHeight
     return ClashAdaptiveLayout(
         windowWidth = maxWidth,
@@ -209,8 +190,11 @@ fun ClashAdaptiveContainer(
 }
 
 /**
- * Mirrors iOS ClashRootSidebarGroup / ClashRootDestination in
- * ClashClientUI/Navigation/ClashPresentationPolicy.swift, adapted for ClashLight's 3-tab structure.
+ * Exact iPad sidebar destinations matching 1000005939_1_22ae.png & ClashPresentationPolicy.swift:
+ * Primary: 首页
+ * 连接: 代理 / 规则 / 活动
+ * 配置: 配置
+ * Pinned bottom: 工具 / 更多 / --- / 关于
  */
 enum class SidebarDestination(
     val title: String,
@@ -220,12 +204,18 @@ enum class SidebarDestination(
     Proxies("代理", Icons.Rounded.Dns),
     Rules("规则", Icons.Rounded.Rule),
     Activity("活动", Icons.Rounded.MonitorHeart),
-    Profiles("订阅与配置", Icons.Rounded.Layers),
+    Profiles("配置", Icons.Rounded.Inventory2),
     Tools("工具", Icons.Rounded.Work),
     More("更多", Icons.Rounded.MoreHoriz),
-    About("关于 ClashLight", Icons.Rounded.Info),
+    About("关于", Icons.Rounded.Info),
 }
 
+/**
+ * Exact iPad sidebar shell matching 1000005939_1_22ae.png & ClashRegularClientShell.swift:
+ * - 256dp width, 32dp top inset, NO brand header block
+ * - Starts directly with 首页 capsule pill (0.08 alpha fill, cat-in-circle icon)
+ * - Soft iOS sidebar surface (#EBF0F6 light / #141417 dark)
+ */
 @Composable
 fun ClashTabletSidebar(
     selected: SidebarDestination,
@@ -241,7 +231,7 @@ fun ClashTabletSidebar(
         modifier = modifier
             .width(layout.sidebarWidth)
             .fillMaxHeight()
-            .background(palette.card),
+            .background(palette.sidebar),
     ) {
         Column(
             modifier = Modifier
@@ -249,53 +239,16 @@ fun ClashTabletSidebar(
                 .fillMaxHeight()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(top = 18.dp, bottom = 12.dp),
+                .padding(top = ClashMetrics.SidebarTopInset, bottom = 12.dp),
         ) {
-            // Brand header with live status indicator
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "ClashLight",
-                        color = palette.textPrimary,
-                        fontSize = layout.sp(20f),
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (isRunning) ClashColors.StatusGreen else palette.textTertiary),
-                    )
-                }
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = if (isRunning) {
-                        activeProfileName?.let { "运行中 · $it" } ?: "运行中"
-                    } else {
-                        activeProfileName ?: "未运行"
-                    },
-                    color = palette.textSecondary,
-                    fontSize = layout.sp(12f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Scrollable primary + session + configuration groups (matches iOS sidebarScrollingList)
+            // Scrollable top groups (Primary -> 连接 -> 配置)
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 SidebarNavRow(
                     destination = SidebarDestination.Home,
@@ -303,7 +256,7 @@ fun ClashTabletSidebar(
                     onClick = { onSelect(SidebarDestination.Home) },
                 )
 
-                SidebarSectionHeader("本次连接")
+                SidebarSectionHeader("连接")
                 SidebarNavRow(
                     destination = SidebarDestination.Proxies,
                     selected = selected == SidebarDestination.Proxies,
@@ -328,14 +281,14 @@ fun ClashTabletSidebar(
                 )
             }
 
-            // Pinned bottom hub + footer (matches iOS ClashRegularClientShell.sidebarFoot)
+            // Pinned bottom hub + footer (ClashRegularClientShell.swift:1174-1219)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 SidebarNavRow(
                     destination = SidebarDestination.Tools,
                     selected = selected == SidebarDestination.Tools,
@@ -347,7 +300,7 @@ fun ClashTabletSidebar(
                     onClick = { onSelect(SidebarDestination.More) },
                 )
                 HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
                     thickness = 0.5.dp,
                     color = palette.divider,
                 )
@@ -361,7 +314,7 @@ fun ClashTabletSidebar(
 
         VerticalDivider(
             thickness = 0.5.dp,
-            color = palette.cardBorder,
+            color = palette.divider.copy(alpha = 0.6f),
         )
     }
 }
@@ -369,16 +322,20 @@ fun ClashTabletSidebar(
 @Composable
 private fun SidebarSectionHeader(title: String) {
     val palette = LocalClashPalette.current
-    val layout = LocalClashAdaptiveLayout.current
     Text(
         text = title,
         color = palette.textSecondary,
-        fontSize = layout.sp(12f),
+        fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp),
+        modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp),
     )
 }
 
+/**
+ * Matches iOS ClashRootSidebarRow.swift:8-131:
+ * - minHeight 44pt, horizontalPadding 8pt, icon 22pt, spacing 12pt
+ * - Selection background: Capsule filled with primary.opacity(0.08)
+ */
 @Composable
 private fun SidebarNavRow(
     destination: SidebarDestination,
@@ -386,9 +343,8 @@ private fun SidebarNavRow(
     onClick: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
-    val layout = LocalClashAdaptiveLayout.current
     val bgColor by animateColorAsState(
-        targetValue = if (selected) palette.accent.copy(alpha = 0.11f) else Color.Transparent,
+        targetValue = if (selected) palette.selectedHighlight else Color.Transparent,
         animationSpec = tween(160),
         label = "sidebarRowBg",
     )
@@ -407,29 +363,33 @@ private fun SidebarNavRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(ClashMetrics.MinimumHitTarget)
+            .clip(CircleShape)
             .background(bgColor)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = destination.icon,
-            contentDescription = destination.title,
-            tint = iconColor,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
+        if (destination == SidebarDestination.Home) {
+            ClashCatCircleIcon(tint = iconColor, size = 22.dp)
+        } else {
+            Icon(
+                imageVector = destination.icon,
+                contentDescription = destination.title,
+                tint = iconColor,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(ClashMetrics.SpacingRow))
         Text(
             text = destination.title,
             color = contentColor,
-            fontSize = layout.sp(15f),
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 16.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

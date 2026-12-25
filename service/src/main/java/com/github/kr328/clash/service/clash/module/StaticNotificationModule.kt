@@ -21,8 +21,11 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
         .setOngoing(true)
         .setColor(service.getColorCompat(R.color.color_clash))
         .setOnlyAlertOnce(true)
+        .setSilent(true)
         .setShowWhen(false)
-        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .setPriority(NotificationCompat.PRIORITY_MIN)
+        .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
         .setContentIntent(
             PendingIntent.getActivity(
                 service,
@@ -41,11 +44,13 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
         while (true) {
             loaded.receive()
 
-            val profileName = StatusProvider.currentProfile ?: "Not selected"
+            val profileName = StatusProvider.currentProfile
+                ?.takeIf { it.isNotBlank() }
+                ?: service.getString(R.string.clash_meta_for_android)
 
             val notification = builder
-                .setContentTitle(profileName)
-                .setContentText(service.getText(R.string.running))
+                .setContentTitle(service.getString(R.string.clash_meta_for_android))
+                .setContentText(profileName)
                 .build()
 
             service.startForegroundCompat(R.id.nf_clash_status, notification)
@@ -53,14 +58,20 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
     }
 
     companion object {
-        const val CHANNEL_ID = "clash_status_channel"
+        const val CHANNEL_ID = "clash_light_status_channel_v2"
+        private const val LEGACY_CHANNEL_ID = "clash_status_channel"
 
         fun createNotificationChannel(service: Service) {
-            NotificationManagerCompat.from(service).createNotificationChannel(
+            val manager = NotificationManagerCompat.from(service)
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+            manager.createNotificationChannel(
                 NotificationChannelCompat.Builder(
                     CHANNEL_ID,
-                    NotificationManagerCompat.IMPORTANCE_LOW
-                ).setName(service.getText(R.string.clash_service_status_channel)).build()
+                    NotificationManagerCompat.IMPORTANCE_MIN
+                )
+                    .setName(service.getText(R.string.clash_service_status_channel))
+                    .setShowBadge(false)
+                    .build()
             )
         }
 
@@ -71,8 +82,13 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
                     .setOngoing(true)
                     .setColor(service.getColorCompat(R.color.color_clash))
                     .setOnlyAlertOnce(true)
+                    .setSilent(true)
                     .setShowWhen(false)
-                    .setContentTitle(service.getText(R.string.loading))
+                    .setPriority(NotificationCompat.PRIORITY_MIN)
+                    .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                    .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+                    .setContentTitle(service.getText(R.string.clash_meta_for_android))
+                    .setContentText(service.getText(R.string.loading))
                     .build()
 
             service.startForegroundCompat(R.id.nf_clash_status, notification)

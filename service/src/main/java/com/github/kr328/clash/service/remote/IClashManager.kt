@@ -26,4 +26,13 @@ interface IClashManager {
     fun clearOverride(slot: Clash.OverrideSlot)
 
     fun setLogObserver(observer: ILogObserver?)
+
+    fun queryRulesJson(): String
+    fun queryConnectionsJson(): String
+    fun closeConnection(id: String): Boolean
+    fun closeAllConnections()
+    fun queryRuntimeStatsJson(): String
+    suspend fun urlTestProxy(name: String, url: String, timeoutMs: Int): Int
+    suspend fun queryDnsJson(host: String, recordType: String): String
+    fun flushDnsCache()
 }

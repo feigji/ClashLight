@@ -1,10 +1,7 @@
 package com.github.kr328.clash.ui.screens
 
-import android.app.ActivityManager
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.Process
+import android.os.Debug
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,26 +13,36 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,61 +50,656 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.kr328.clash.core.model.LogMessage
 import com.github.kr328.clash.core.model.Provider
 import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.ClashGroupedRow
 import com.github.kr328.clash.ui.components.ClashGroupedSection
-import com.github.kr328.clash.ui.components.ClashIconBadge
 import com.github.kr328.clash.ui.components.ClashRowDivider
+import com.github.kr328.clash.ui.components.ClashSegmentedControl
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.components.IosBounceColumn
+import com.github.kr328.clash.ui.components.IosBounceLazyColumn
+import com.github.kr328.clash.ui.components.IosCircleIconButton
+import com.github.kr328.clash.ui.components.LatencySpinningArc
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
+import com.github.kr328.clash.ui.state.CoreConnectionItem
 import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashColors
+import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Exact iOS LAN Proxy Share replica (1000005951_7_aqhk.png & ProxyShareView.swift):
+ * - Segmented control: 配置端口 | 原生共享 (honest Android explanation on Native Share)
+ * - 允许局域网连接 toggle card (来自配置 / 在这里改过)
+ * - 监听 grouped card: 本机 127.0.0.1, Wi-Fi IP, 混合代理端口, HTTP 代理端口, SOCKS 代理端口, 监听地址 dropdown
+ * - 访问控制 grouped card: 代理账号 (connected to real ConfigurationOverride.authentication)
+ */
 @Composable
 fun LanShareScreen(
     state: ClashUiState,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onSave: (allowLan: Boolean, mixedPort: String, httpPort: String, socksPort: String, bindAddress: String) -> Unit,
+    onSave: (
+        allowLan: Boolean,
+        mixedPort: String,
+        httpPort: String,
+        socksPort: String,
+        bindAddress: String,
+        authentication: List<String>,
+    ) -> Unit,
     onCopied: (String) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
-    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var allowLan by remember(state.lanShare) { mutableStateOf(state.lanShare.allowLan) }
     var mixedPort by remember(state.lanShare) { mutableStateOf(state.lanShare.mixedPort) }
     var httpPort by remember(state.lanShare) { mutableStateOf(state.lanShare.httpPort) }
     var socksPort by remember(state.lanShare) { mutableStateOf(state.lanShare.socksPort) }
     var bindAddress by remember(state.lanShare) { mutableStateOf(state.lanShare.bindAddress) }
+    var authAccounts by remember(state.lanShare) { mutableStateOf(state.lanShare.authentication) }
 
+    var showBindMenu by remember { mutableStateOf(false) }
+    var showCustomBindDialog by remember { mutableStateOf(false) }
+    var showAuthDialog by remember { mutableStateOf(false) }
+
+    // Periodically refresh local interface addresses while open (ProxyShareView.swift:208-213)
     LaunchedEffect(Unit) {
         onRefresh()
+        while (true) {
+            delay(3000L)
+            onRefresh()
+        }
     }
 
-    val effectivePort = mixedPort.ifBlank { httpPort.ifBlank { "7890" } }
+    fun commitChanges(
+        nextAllowLan: Boolean = allowLan,
+        nextMixed: String = mixedPort,
+        nextHttp: String = httpPort,
+        nextSocks: String = socksPort,
+        nextBind: String = bindAddress,
+        nextAuth: List<String> = authAccounts,
+    ) {
+        onSave(nextAllowLan, nextMixed, nextHttp, nextSocks, nextBind, nextAuth)
+    }
+
+    val effectivePort = mixedPort.toIntOrNull()?.takeIf { it in 1..65535 }
+        ?: httpPort.toIntOrNull()?.takeIf { it in 1..65535 }
+        ?: socksPort.toIntOrNull()?.takeIf { it in 1..65535 }
+        ?: 7890
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.canvas)
+            .imePadding(),
+    ) {
+        ClashTopBar(
+            title = "局域网代理共享",
+            onBack = onBack,
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
+        )
+
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                ) {
+                    // Segmented Control: 配置端口 | 原生共享 (1000005951_7_aqhk.png)
+                    ClashSegmentedControl(
+                        options = listOf("配置端口", "原生共享"),
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it },
+                    )
+
+                    if (selectedTab == 1) {
+                        // Honest Android adaptation — no fabricated server!
+                        ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lan,
+                                        contentDescription = null,
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Text(
+                                        text = "Android 通过内核配置端口共享",
+                                        color = palette.textPrimary,
+                                        fontSize = 16.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                Text(
+                                    text = "iOS「原生共享」是为规避苹果 Network Extension 内存与套接字限制提供的独立共享模式。Android 版由 mihomo 内核直接监听配置端口（支持混合/HTTP/SOCKS5 及账号认证），请使用「配置端口」标签页完成共享设置。",
+                                    color = palette.textSecondary,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 20.sp,
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Button(
+                                    onClick = { selectedTab = 0 },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("前往配置端口", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    } else {
+                        // Card 1: 允许局域网连接 (1000005951_7_aqhk.png)
+                        ClashGroupedSection(
+                            footer = "默认按配置。在这里改只影响覆写层。端口留空或填 0 即关闭；下次连接生效。",
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "允许局域网连接",
+                                        color = palette.textPrimary,
+                                        fontSize = 16.5.sp,
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = if (state.lanShare.allowLanOverridden) "在这里改过" else "来自配置",
+                                        color = palette.textSecondary,
+                                        fontSize = 12.5.sp,
+                                    )
+                                }
+                                Switch(
+                                    checked = allowLan,
+                                    onCheckedChange = { checked ->
+                                        allowLan = checked
+                                        val nextMixed = if (checked && mixedPort.isBlank() && httpPort.isBlank() && socksPort.isBlank()) {
+                                            "7890"
+                                        } else mixedPort
+                                        mixedPort = nextMixed
+                                        commitChanges(nextAllowLan = checked, nextMixed = nextMixed)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedTrackColor = palette.accent,
+                                        checkedThumbColor = Color.White,
+                                    ),
+                                )
+                            }
+                        }
+
+                        // Section 2: 监听 (1000005951_7_aqhk.png)
+                        ClashGroupedSection(
+                            title = "监听",
+                            footer = "在另一台设备上把 HTTP 或 SOCKS5 代理指向以上任一地址与端口（点按地址可复制）。",
+                        ) {
+                            // Localhost row: 本机 -> 127.0.0.1
+                            LanValueRow(
+                                label = "本机",
+                                value = "127.0.0.1",
+                                onClick = {
+                                    val ep = "127.0.0.1:$effectivePort"
+                                    clipboard.setText(AnnotatedString(ep))
+                                    onCopied("已复制 $ep")
+                                },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = palette.divider)
+
+                            // Wi-Fi / Hotspot rows
+                            state.lanShare.localAddresses.forEach { (ifaceLabel, ip) ->
+                                LanValueRow(
+                                    label = ifaceLabel,
+                                    value = ip,
+                                    onClick = {
+                                        val ep = "$ip:$effectivePort"
+                                        clipboard.setText(AnnotatedString(ep))
+                                        onCopied("已复制 $ep")
+                                    },
+                                )
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = palette.divider)
+                            }
+
+                            // 混合代理端口
+                            LanPortInputRow(
+                                label = "混合代理端口",
+                                value = mixedPort,
+                                onValueChange = { mixedPort = it.filter(Char::isDigit).take(5) },
+                                onCommit = { commitChanges() },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = palette.divider)
+
+                            // HTTP 代理端口
+                            LanPortInputRow(
+                                label = "HTTP 代理端口",
+                                value = httpPort,
+                                onValueChange = { httpPort = it.filter(Char::isDigit).take(5) },
+                                onCommit = { commitChanges() },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = palette.divider)
+
+                            // SOCKS 代理端口
+                            LanPortInputRow(
+                                label = "SOCKS 代理端口",
+                                value = socksPort,
+                                onValueChange = { socksPort = it.filter(Char::isDigit).take(5) },
+                                onCommit = { commitChanges() },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = palette.divider)
+
+                            // 监听地址 picker (ProxyShareListenAddressRow)
+                            Box {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showBindMenu = true }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "监听地址",
+                                        color = palette.textPrimary,
+                                        fontSize = 16.5.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = when (bindAddress.trim()) {
+                                            "", "*" -> "全部地址"
+                                            "127.0.0.1" -> "仅本机 (127.0.0.1)"
+                                            else -> bindAddress
+                                        },
+                                        color = palette.accent,
+                                        fontSize = 15.5.sp,
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.UnfoldMore,
+                                        contentDescription = null,
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+
+                                DropdownMenu(
+                                    expanded = showBindMenu,
+                                    onDismissRequest = { showBindMenu = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("全部地址 (*)") },
+                                        onClick = {
+                                            showBindMenu = false
+                                            bindAddress = "*"
+                                            commitChanges(nextBind = "*")
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("仅本机 (127.0.0.1)") },
+                                        onClick = {
+                                            showBindMenu = false
+                                            bindAddress = "127.0.0.1"
+                                            commitChanges(nextBind = "127.0.0.1")
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("自定义地址…") },
+                                        onClick = {
+                                            showBindMenu = false
+                                            showCustomBindDialog = true
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        // Section 3: 访问控制 (connected to real ConfigurationOverride.authentication)
+                        ClashGroupedSection(
+                            title = "访问控制",
+                            footer = if (allowLan && authAccounts.isEmpty()) {
+                                "未设置代理账号时，同一局域网下的任意设备均可使用该代理。"
+                            } else {
+                                "代理账号采用 user:password 格式，直接写入内核覆写层。"
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showAuthDialog = true }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "代理账号",
+                                    color = palette.textPrimary,
+                                    fontSize = 16.5.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = if (authAccounts.isEmpty()) "不需要" else "${authAccounts.size} 个账号",
+                                    color = palette.textSecondary,
+                                    fontSize = 15.5.sp,
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = palette.textTertiary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+
+                        // Explicit save button for port edits
+                        Button(
+                            onClick = { commitChanges() },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                        ) {
+                            Text("应用端口与共享设置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
+                }
+            }
+        }
+    }
+
+    if (showCustomBindDialog) {
+        var draft by remember { mutableStateOf(bindAddress) }
+        AlertDialog(
+            onDismissRequest = { showCustomBindDialog = false },
+            title = { Text("自定义监听地址") },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    label = { Text("例如 *、0.0.0.0 或具体 IP") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCustomBindDialog = false
+                        bindAddress = draft.trim().ifBlank { "*" }
+                        commitChanges(nextBind = bindAddress)
+                    },
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomBindDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showAuthDialog) {
+        var newUser by remember { mutableStateOf("") }
+        var newPass by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAuthDialog = false },
+            title = { Text("代理账号管理") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (authAccounts.isEmpty()) {
+                        Text("当前未配置账号认证。", color = palette.textSecondary, fontSize = 13.sp)
+                    } else {
+                        authAccounts.forEachIndexed { idx, entry ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = entry.substringBefore(":"),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        val next = authAccounts.toMutableList().apply { removeAt(idx) }
+                                        authAccounts = next
+                                        commitChanges(nextAuth = next)
+                                    },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, "删除", tint = ClashColors.StatusRed, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
+                    OutlinedTextField(
+                        value = newUser,
+                        onValueChange = { newUser = it.filterNot { c -> c == ':' || c.isWhitespace() } },
+                        label = { Text("用户名") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = newPass,
+                        onValueChange = { newPass = it.filterNot { c -> c.isWhitespace() } },
+                        label = { Text("密码") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (newUser.isNotBlank() && newPass.isNotBlank()) {
+                            val next = authAccounts + "${newUser.trim()}:${newPass.trim()}"
+                            authAccounts = next
+                            commitChanges(nextAuth = next)
+                            newUser = ""
+                            newPass = ""
+                        } else {
+                            showAuthDialog = false
+                        }
+                    },
+                ) { Text(if (newUser.isNotBlank() && newPass.isNotBlank()) "添加" else "完成") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAuthDialog = false }) { Text("关闭") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LanValueRow(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = palette.textPrimary,
+            fontSize = 16.5.sp,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            color = palette.textSecondary,
+            fontSize = 15.5.sp,
+            fontFamily = FontFamily.Monospace,
+        )
+    }
+}
+
+@Composable
+private fun LanPortInputRow(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onCommit: () -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = palette.textPrimary,
+            fontSize = 16.5.sp,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier.width(88.dp),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            if (value.isEmpty() || value == "0") {
+                Text(
+                    text = "关闭",
+                    color = palette.textTertiary,
+                    fontSize = 15.5.sp,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = palette.textPrimary,
+                    fontSize = 16.sp,
+                    fontFamily = FontFamily.Monospace,
+                    textAlign = TextAlign.End,
+                ),
+                cursorBrush = SolidColor(palette.accent),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { onCommit() }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
+ * Exact iOS Activity Page replica (ClashActivityPageView.swift + ClashActivityBadgeStyle.swift + ClashLogLineStyler.swift):
+ * - Segmented control: 连接 (N) | 日志
+ * - Exact iOS protocol pill hex colors (TCP/UDP/HTTPS/HTTP/QUIC/REJECT)
+ * - Live connection list with 1.5s auto-refresh, search filter, single-close & close-all
+ * - Live monospaced color-coded Log stream (replaces legacy LogsActivity/LogcatActivity)
+ */
+@Composable
+fun ActivityScreen(
+    state: ClashUiState,
+    initialTab: Int = 0,
+    onBack: (() -> Unit)?,
+    onRefreshConnections: () -> Unit,
+    onCloseConnection: (String) -> Unit,
+    onCloseAllConnections: () -> Unit,
+    onStartLogs: () -> Unit,
+    onStopLogs: () -> Unit,
+    onClearLogs: () -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
+    var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+
+    // Poll live connections while on Connections tab
+    LaunchedEffect(selectedTab, state.isRunning) {
+        if (selectedTab == 0 && state.isRunning) {
+            while (true) {
+                onRefreshConnections()
+                delay(1500L)
+            }
+        }
+    }
+
+    // Subscribe to live core logcat while on Logs tab
+    DisposableEffect(selectedTab) {
+        if (selectedTab == 1) {
+            onStartLogs()
+        }
+        onDispose {
+            onStopLogs()
+        }
+    }
+
+    val filteredConnections = remember(state.connections, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) state.connections
+        else state.connections.filter { c ->
+            c.host.contains(q, ignoreCase = true) ||
+                c.dstIP.contains(q, ignoreCase = true) ||
+                c.rule.contains(q, ignoreCase = true) ||
+                c.rulePayload.contains(q, ignoreCase = true) ||
+                c.chains.any { it.contains(q, ignoreCase = true) }
+        }
+    }
+
+    val filteredLogs = remember(state.liveLogs, searchQuery) {
+        val q = searchQuery.trim()
+        val list = state.liveLogs.asReversed()
+        if (q.isEmpty()) list
+        else list.filter { it.message.contains(q, ignoreCase = true) || it.level.name.contains(q, ignoreCase = true) }
+    }
 
     Column(
         modifier = Modifier
@@ -105,178 +707,515 @@ fun LanShareScreen(
             .background(palette.canvas),
     ) {
         ClashTopBar(
-            title = "局域网代理共享",
+            title = "活动",
             onBack = onBack,
+            centeredTitle = onBack != null,
+            maxContentWidth = layout.detailMaxWidth,
             actions = {
-                IconButton(onClick = onRefresh) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "刷新局域网地址",
-                        tint = palette.accent,
-                    )
+                if (selectedTab == 0) {
+                    IosCircleIconButton(onClick = onRefreshConnections) {
+                        Icon(Icons.Rounded.Refresh, "刷新连接", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                    }
+                    if (state.connections.isNotEmpty()) {
+                        IosCircleIconButton(onClick = onCloseAllConnections) {
+                            Icon(Icons.Rounded.DeleteSweep, "关闭全部连接", tint = ClashColors.StatusRed, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                } else {
+                    IosCircleIconButton(onClick = onClearLogs) {
+                        Icon(Icons.Rounded.DeleteSweep, "清空日志", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                    }
                 }
             },
         )
 
-        ClashAdaptiveContainer(
-            maxWidth = layout.listMaxWidth,
-            modifier = Modifier.weight(1f),
-        ) {
-            LazyColumn(
+        ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(
-                    horizontal = layout.horizontalPadding,
-                    vertical = 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
+                    .fillMaxWidth()
+                    .padding(horizontal = layout.horizontalPadding, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-            item {
-                ClashGroupedSection(title = "共享开关") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Lan,
-                        iconColor = ClashColors.BadgeOrange,
-                        title = "允许局域网连接 (allow-lan)",
-                        subtitle = "同一 Wi-Fi 或热点下其他设备可通过本机代理上网",
-                        showChevron = false,
-                        trailingContent = {
-                            Switch(
-                                checked = allowLan,
-                                onCheckedChange = {
-                                    allowLan = it
-                                    onSave(it, mixedPort, httpPort, socksPort, bindAddress)
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedTrackColor = ClashColors.StatusGreen,
-                                    checkedThumbColor = Color.White,
-                                ),
+                ClashSegmentedControl(
+                    options = listOf("连接 (${state.connections.size})", "日志"),
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it },
+                )
+
+                Surface(
+                    shape = CircleShape,
+                    color = palette.card,
+                    border = BorderStroke(0.5.dp, palette.cardBorder),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Search, null, tint = palette.textSecondary, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = if (selectedTab == 0) "搜索目标域名、路由或规则" else "搜索日志内容",
+                                    color = palette.textSecondary,
+                                    fontSize = 14.5.sp,
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.5.sp),
+                                cursorBrush = SolidColor(palette.accent),
+                                modifier = Modifier.fillMaxWidth(),
                             )
-                        },
-                    )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "清除",
+                                tint = palette.textSecondary,
+                                modifier = Modifier
+                                    .size(17.dp)
+                                    .clip(CircleShape)
+                                    .clickable { searchQuery = "" },
+                            )
+                        }
+                    }
                 }
             }
+        }
 
-            item {
-                ClashGroupedSection(title = "本机局域网地址（点击复制）") {
-                    if (state.lanShare.localAddresses.isEmpty()) {
-                        ClashGroupedRow(
-                            title = "未检测到 Wi-Fi 或热点 IPv4 地址",
-                            subtitle = "请确认设备已连接局域网 Wi-Fi 或开启个人热点",
-                            showChevron = false,
-                        )
-                    } else {
-                        state.lanShare.localAddresses.forEachIndexed { idx, (iface, ip) ->
-                            val endpoint = "$ip:$effectivePort"
-                            ClashGroupedRow(
-                                title = endpoint,
-                                subtitle = iface,
-                                showChevron = false,
-                                trailingContent = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ContentCopy,
-                                        contentDescription = "复制",
-                                        tint = palette.accent,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("proxy", endpoint))
-                                    onCopied("已复制 $endpoint")
-                                },
-                            )
-                            if (idx < state.lanShare.localAddresses.lastIndex) {
-                                ClashRowDivider(startIndent = 16.dp)
+        if (selectedTab == 0) {
+            if (!state.isRunning) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("启动连接后查看实时活动连接", color = palette.textSecondary, fontSize = 14.5.sp)
+                }
+            } else if (filteredConnections.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("当前无活动连接", color = palette.textSecondary, fontSize = 14.5.sp)
+                }
+            } else {
+                IosBounceLazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = layout.bottomBarClearance),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(filteredConnections, key = { it.id }) { conn ->
+                        ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                            Box(modifier = Modifier.padding(horizontal = layout.horizontalPadding)) {
+                                ActivityConnectionCard(
+                                    conn = conn,
+                                    onClose = { onCloseConnection(conn.id) },
+                                )
                             }
                         }
                     }
                 }
             }
-
-            item {
-                ClashGroupedSection(title = "端口与绑定覆写（与配置覆写同步）") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = mixedPort,
-                            onValueChange = { mixedPort = it.filter { c -> c.isDigit() } },
-                            label = { Text("混合端口 (mixed-port，推荐 7890)") },
-                            placeholder = { Text("留空沿用配置文件") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(
-                                value = httpPort,
-                                onValueChange = { httpPort = it.filter { c -> c.isDigit() } },
-                                label = { Text("HTTP 端口") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f),
-                            )
-                            OutlinedTextField(
-                                value = socksPort,
-                                onValueChange = { socksPort = it.filter { c -> c.isDigit() } },
-                                label = { Text("SOCKS 端口") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        OutlinedTextField(
-                            value = bindAddress,
-                            onValueChange = { bindAddress = it },
-                            label = { Text("绑定地址 (bind-address)") },
-                            placeholder = { Text("* 表示监听全部网卡") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Button(
-                            onClick = { onSave(allowLan, mixedPort, httpPort, socksPort, bindAddress) },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp),
-                        ) {
-                            Text("保存端口设置", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        } else {
+            if (filteredLogs.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (state.isRunning) "等待内核日志输出…" else "启动连接后将实时显示内核日志",
+                        color = palette.textSecondary,
+                        fontSize = 14.sp,
+                    )
+                }
+            } else {
+                IosBounceLazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(
+                        start = layout.horizontalPadding,
+                        end = layout.horizontalPadding,
+                        top = 6.dp,
+                        bottom = layout.bottomBarClearance,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(filteredLogs) { log ->
+                        ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                            LogLineItem(log = log)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Matches iOS ClashActivityCompactRow & ClashActivityBadgeStyle (exact hex pairs!).
+ */
+@Composable
+private fun ActivityConnectionCard(
+    conn: CoreConnectionItem,
+    onClose: () -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    val proto = remember(conn.network, conn.type, conn.dstPort) {
+        when {
+            conn.network.equals("udp", true) && conn.dstPort == 443 -> "QUIC"
+            conn.network.equals("tcp", true) && conn.dstPort == 443 -> "HTTPS"
+            conn.network.equals("tcp", true) && conn.dstPort == 80 -> "HTTP"
+            conn.network.isNotBlank() -> conn.network.uppercase()
+            else -> conn.type.uppercase().ifBlank { "CONN" }
+        }
+    }
+    val (badgeBg, badgeFg) = activityProtocolColors(proto, palette.isDark)
+    val displayHost = remember(conn.host, conn.dstIP, conn.dstPort, proto) {
+        val base = conn.host.ifBlank { conn.dstIP }.ifBlank { "未知目标" }
+        val hidePort = (proto == "HTTPS" && conn.dstPort == 443) ||
+            (proto == "QUIC" && conn.dstPort == 443) ||
+            (proto == "HTTP" && conn.dstPort == 80) ||
+            conn.dstPort <= 0
+        if (hidePort) base else "$base:${conn.dstPort}"
+    }
+    val routeChain = remember(conn.chains) {
+        conn.chains.asReversed().joinToString(" → ")
+    }
+    val isRejected = conn.chains.any { it.equals("REJECT", ignoreCase = true) || it.equals("REJECT-DROP", ignoreCase = true) }
+
+    ClashCard(cornerRadius = 18.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                // Line 1: Live dot + Protocol Pill + Host
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(ClashColors.StatusOrange),
+                    )
+                    ActivityBadgePill(text = proto, bg = badgeBg, fg = badgeFg)
+                    Text(
+                        text = displayHost,
+                        color = palette.textPrimary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Line 2: Rule kind pill + payload
+                if (conn.rule.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val ruleBg = if (palette.isDark) ClashColors.NeutralBgDark else ClashColors.NeutralBgLight
+                        val ruleFg = if (palette.isDark) ClashColors.NeutralFgDark else ClashColors.NeutralFgLight
+                        ActivityBadgePill(text = conn.rule, bg = ruleBg, fg = ruleFg)
+                        if (conn.rulePayload.isNotBlank()) {
+                            Text(
+                                text = conn.rulePayload,
+                                color = palette.textSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                // Line 3: Route chain + Traffic
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isRejected) {
+                        val rejBg = if (palette.isDark) ClashColors.RefusedBgDark else ClashColors.RefusedBgLight
+                        val rejFg = if (palette.isDark) ClashColors.RefusedFgDark else ClashColors.RefusedFgLight
+                        ActivityBadgePill(text = "REJECT", bg = rejBg, fg = rejFg)
+                    } else {
+                        Text(
+                            text = routeChain.ifBlank { "DIRECT" },
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "↓ ${TrafficFormat.formatBytes(conn.download)}  ↑ ${TrafficFormat.formatBytes(conn.upload)}",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "断开连接",
+                    tint = palette.textTertiary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
-fun RuntimeStatusScreen(
+private fun ActivityBadgePill(text: String, bg: Color, fg: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(bg)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun activityProtocolColors(proto: String, isDark: Boolean): Pair<Color, Color> = when (proto) {
+    "TCP" -> if (isDark) ClashColors.TcpBgDark to ClashColors.TcpFgDark else ClashColors.TcpBgLight to ClashColors.TcpFgLight
+    "HTTPS" -> if (isDark) ClashColors.HttpsBgDark to ClashColors.HttpsFgDark else ClashColors.HttpsBgLight to ClashColors.HttpsFgLight
+    "HTTP" -> if (isDark) ClashColors.HttpBgDark to ClashColors.HttpFgDark else ClashColors.HttpBgLight to ClashColors.HttpFgLight
+    "QUIC" -> if (isDark) ClashColors.QuicBgDark to ClashColors.QuicFgDark else ClashColors.QuicBgLight to ClashColors.QuicFgLight
+    "UDP" -> if (isDark) ClashColors.UdpBgDark to ClashColors.UdpFgDark else ClashColors.UdpBgLight to ClashColors.UdpFgLight
+    else -> if (isDark) ClashColors.NeutralBgDark to ClashColors.NeutralFgDark else ClashColors.NeutralBgLight to ClashColors.NeutralFgLight
+}
+
+@Composable
+private fun LogLineItem(log: LogMessage) {
+    val palette = LocalClashPalette.current
+    val timeText = remember(log.time) {
+        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(log.time)
+    }
+    val levelColor = when (log.level) {
+        LogMessage.Level.Error -> ClashColors.StatusRed
+        LogMessage.Level.Warning -> ClashColors.StatusOrange
+        LogMessage.Level.Info -> ClashColors.StatusBlue
+        LogMessage.Level.Debug -> palette.textSecondary
+        else -> palette.textTertiary
+    }
+    ClashCard(cornerRadius = 12.dp) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = log.level.name.uppercase(),
+                    color = levelColor,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    text = timeText,
+                    color = palette.textTertiary,
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Text(
+                text = log.message,
+                color = palette.textPrimary,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                lineHeight = 16.5.sp,
+            )
+        }
+    }
+}
+
+/**
+ * Real DNS Query & Cache Flush tool backed by core thin bridge (`mihomo/component/resolver`).
+ */
+@Composable
+fun DnsQueryScreen(
     state: ClashUiState,
     onBack: () -> Unit,
-    onForceGc: () -> Unit,
-    onRestartCore: () -> Unit,
-    onRefresh: () -> Unit,
+    onQueryDns: (host: String, recordType: String) -> Unit,
+    onFlushCache: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
-    val context = LocalContext.current
+    var domain by rememberSaveable { mutableStateOf("www.google.com") }
+    var recordTypeIndex by rememberSaveable { mutableIntStateOf(0) }
+    val recordTypes = listOf("A", "AAAA", "ALL")
 
-    val uiProcessPssKb = remember(state.isRunning, state.elapsedText) {
-        runCatching {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            am.getProcessMemoryInfo(intArrayOf(Process.myPid())).firstOrNull()?.totalPss ?: 0
-        }.getOrDefault(0)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.canvas)
+            .imePadding(),
+    ) {
+        ClashTopBar(
+            title = "DNS 查询",
+            onBack = onBack,
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
+        )
+
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                ) {
+                    ClashGroupedSection(title = "域名解析测试") {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = domain,
+                                onValueChange = { domain = it },
+                                label = { Text("目标域名") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = { onQueryDns(domain, recordTypes[recordTypeIndex]) },
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ClashSegmentedControl(
+                                options = listOf("A (IPv4)", "AAAA (IPv6)", "全部"),
+                                selectedIndex = recordTypeIndex,
+                                onSelect = { recordTypeIndex = it },
+                            )
+                            Button(
+                                onClick = { onQueryDns(domain, recordTypes[recordTypeIndex]) },
+                                enabled = !state.isQueryingDns,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp),
+                            ) {
+                                if (state.isQueryingDns) {
+                                    LatencySpinningArc(size = 16.dp, color = Color.White)
+                                } else {
+                                    Text("立即查询", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+
+                    state.dnsQueryResult?.let { result ->
+                        ClashGroupedSection(
+                            title = "解析结果 · ${result.recordType}",
+                            trailingHeader = "${result.elapsedMs} ms",
+                        ) {
+                            if (result.error.isNotBlank()) {
+                                Text(
+                                    text = result.error,
+                                    color = ClashColors.StatusRed,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            } else if (result.addresses.isEmpty()) {
+                                Text(
+                                    text = "未返回解析记录",
+                                    color = palette.textSecondary,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            } else {
+                                result.addresses.forEachIndexed { idx, addr ->
+                                    Text(
+                                        text = addr,
+                                        color = palette.textPrimary,
+                                        fontSize = 15.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    )
+                                    if (idx < result.addresses.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            thickness = 0.5.dp,
+                                            color = palette.divider,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    ClashGroupedSection(
+                        title = "缓存维护",
+                        footer = "清空 mihomo 内置 DNS 缓存与 Fake-IP 地址池。",
+                    ) {
+                        ClashGroupedRow(
+                            icon = Icons.Rounded.CleaningServices,
+                            iconColor = ClashColors.BadgeTeal,
+                            title = "清空 DNS 缓存",
+                            subtitle = "立即重置域名解析缓存与 Fake-IP 映射",
+                            showChevron = false,
+                            onClick = onFlushCache,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
+                }
+            }
+        }
     }
+}
+
+/**
+ * Core Runtime Diagnostics screen powered by real Go runtime.MemStats + Goroutines thin bridge.
+ * Zero dev/stage text!
+ */
+@Composable
+fun RuntimeStatusScreen(
+    state: ClashUiState,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onForceGc: () -> Unit,
+    onRestartCore: () -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    val layout = LocalClashAdaptiveLayout.current
+    var uiPssKb by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         onRefresh()
+        val memInfo = Debug.MemoryInfo()
+        Debug.getMemoryInfo(memInfo)
+        uiPssKb = memInfo.totalPss
     }
+
+    val rt = state.runtimeStats
 
     Column(
         modifier = Modifier
@@ -284,116 +1223,118 @@ fun RuntimeStatusScreen(
             .background(palette.canvas),
     ) {
         ClashTopBar(
-            title = "运行状况",
+            title = "核心运行状况",
             onBack = onBack,
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
             actions = {
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = palette.accent)
+                IosCircleIconButton(onClick = onRefresh) {
+                    Icon(Icons.Rounded.Refresh, "刷新", tint = palette.accent, modifier = Modifier.size(18.dp))
                 }
             },
         )
 
-        ClashAdaptiveContainer(
-            maxWidth = layout.listMaxWidth,
-            modifier = Modifier.weight(1f),
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(
-                    horizontal = layout.horizontalPadding,
-                    vertical = 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
-            ) {
-            item {
-                ClashGroupedSection(title = "内核与服务") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Memory,
-                        iconColor = ClashColors.BadgeIndigo,
-                        title = "运行状态",
-                        subtitle = if (state.isRunning) "运行中 · 已持续 ${state.elapsedText}" else "已停止",
-                        trailingText = if (state.isRunning) "正常" else "停止",
-                        showChevron = false,
-                    )
-                    ClashRowDivider()
-                    ClashGroupedRow(
-                        title = "mihomo 内核版本",
-                        subtitle = "经由 :background 独立进程 IPC 获取（UI 进程不加载 libclash.so）",
-                        trailingText = state.coreVersion,
-                        showChevron = false,
-                    )
-                    ClashRowDivider(startIndent = 16.dp)
-                    ClashGroupedRow(
-                        title = "UI 进程内存 (PSS)",
-                        subtitle = "划掉最近任务卡片后 UI 进程可被系统回收，仅留服务进程",
-                        trailingText = TrafficFormat.formatBytes(uiProcessPssKb * 1024L),
-                        showChevron = false,
-                    )
-                }
-            }
-
-            item {
-                ClashGroupedSection(title = "核心维护") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.CleaningServices,
-                        iconColor = ClashColors.BadgeGreen,
-                        title = "触发内核内存回收 (Force GC)",
-                        subtitle = "释放 Go 运行时闲置堆内存",
-                        onClick = onForceGc,
-                    )
-                    ClashRowDivider()
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.RestartAlt,
-                        iconColor = ClashColors.BadgeOrange,
-                        title = "重启核心服务",
-                        subtitle = "重新拉起 TUN 与配置加载",
-                        onClick = onRestartCore,
-                    )
-                }
-            }
-
-            item {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = palette.card,
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
                 ) {
-                    Text(
-                        text = "阶段 2 将在薄桥接完成后补充 Go 堆内存实时 RSS、Goroutines 与路由诊断信息。",
-                        color = palette.textSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        modifier = Modifier.padding(16.dp),
-                    )
+                    ClashGroupedSection(title = "核心状态") {
+                        ClashGroupedRow(
+                            title = "服务状态",
+                            trailingText = if (state.isRunning) "运行中" else "已停止",
+                            trailingColor = if (state.isRunning) ClashColors.StatusGreen else palette.textSecondary,
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "内核版本",
+                            trailingText = state.coreVersion,
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "本次运行时长",
+                            trailingText = if (state.isRunning) state.elapsedText else "—",
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "活动连接",
+                            trailingText = if (state.isRunning) "${state.connections.size}" else "—",
+                            showChevron = false,
+                        )
+                    }
+
+                    ClashGroupedSection(title = "内存与协程") {
+                        ClashGroupedRow(
+                            title = "核心堆内存 (HeapInuse)",
+                            trailingText = if (rt.heapInuseBytes > 0) TrafficFormat.formatBytes(rt.heapInuseBytes) else "—",
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "核心常驻内存 (RSS)",
+                            trailingText = if (rt.rssBytes > 0) TrafficFormat.formatBytes(rt.rssBytes) else "—",
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "Go 协程数 (Goroutines)",
+                            trailingText = if (rt.goroutines > 0) rt.goroutines.toString() else "—",
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "界面进程内存 (PSS)",
+                            trailingText = if (uiPssKb > 0) "${uiPssKb / 1024} MB" else "—",
+                            showChevron = false,
+                        )
+                    }
+
+                    ClashGroupedSection(title = "维护操作") {
+                        ClashGroupedRow(
+                            icon = Icons.Rounded.Memory,
+                            iconColor = ClashColors.BadgeIndigo,
+                            title = "释放核心内存",
+                            subtitle = "触发 Go runtime GC 回收闲置堆内存",
+                            showChevron = false,
+                            onClick = onForceGc,
+                        )
+                        ClashRowDivider()
+                        ClashGroupedRow(
+                            icon = Icons.Rounded.RestartAlt,
+                            iconColor = ClashColors.BadgeOrange,
+                            title = "重启核心服务",
+                            subtitle = "短暂停顿后重新拉起 VPN 隧道",
+                            showChevron = false,
+                            onClick = onRestartCore,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
                 }
             }
-        }
         }
     }
 }
 
+/**
+ * External Proxy & Rule Providers screen in iOS grouped card style.
+ */
 @Composable
 fun ProvidersScreen(
     state: ClashUiState,
     onBack: () -> Unit,
     onUpdateProvider: (Provider) -> Unit,
     onUpdateAll: () -> Unit,
-    onRefresh: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
-
-    LaunchedEffect(Unit) {
-        onRefresh()
-    }
-
-    val proxyProviders = remember(state.providers) {
-        state.providers.filter { it.type == Provider.Type.Proxy }
-    }
-    val ruleProviders = remember(state.providers) {
-        state.providers.filter { it.type == Provider.Type.Rule }
-    }
+    val dateFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
 
     Column(
         modifier = Modifier
@@ -403,76 +1344,71 @@ fun ProvidersScreen(
         ClashTopBar(
             title = "外部资源",
             onBack = onBack,
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
             actions = {
                 if (state.providers.isNotEmpty()) {
-                    IconButton(onClick = onUpdateAll) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "全部更新",
-                            tint = palette.accent,
-                        )
+                    IosCircleIconButton(onClick = onUpdateAll) {
+                        Icon(Icons.Rounded.Refresh, "全部更新", tint = palette.accent, modifier = Modifier.size(18.dp))
                     }
                 }
             },
         )
 
         if (state.providers.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (state.isRunning) "当前配置未定义 proxy-providers 或 rule-providers" else "启动连接后查看并更新外部资源",
-                    color = palette.textSecondary,
-                    fontSize = 15.sp,
-                )
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Inventory2, null, tint = palette.textTertiary, modifier = Modifier.size(40.dp))
+                    Text("暂无外部资源提供者", color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("当前配置未声明 proxy-providers 或 rule-providers", color = palette.textSecondary, fontSize = 13.sp)
+                }
             }
         } else {
-            ClashAdaptiveContainer(
-                maxWidth = layout.listMaxWidth,
-                modifier = Modifier.weight(1f),
-            ) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .navigationBarsPadding(),
-                    contentPadding = PaddingValues(
-                        horizontal = layout.horizontalPadding,
-                        vertical = 16.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
-                ) {
-                if (proxyProviders.isNotEmpty()) {
-                    item {
-                        ClashGroupedSection(title = "代理提供者 (${proxyProviders.size})") {
-                            proxyProviders.forEachIndexed { idx, provider ->
-                                ProviderRow(
-                                    provider = provider,
-                                    isUpdating = "${provider.type}:${provider.name}" in state.updatingProviders,
-                                    onUpdate = { onUpdateProvider(provider) },
-                                )
-                                if (idx < proxyProviders.lastIndex) ClashRowDivider()
+            val proxyProviders = state.providers.filter { it.type == Provider.Type.Proxy }
+            val ruleProviders = state.providers.filter { it.type == Provider.Type.Rule }
+
+            IosBounceColumn(modifier = Modifier.weight(1f)) {
+                ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                    ) {
+                        if (proxyProviders.isNotEmpty()) {
+                            ClashGroupedSection(title = "代理提供者 (${proxyProviders.size})") {
+                                proxyProviders.forEachIndexed { idx, provider ->
+                                    ProviderRow(
+                                        provider = provider,
+                                        updating = "${provider.type}:${provider.name}" in state.updatingProviders,
+                                        updatedText = if (provider.updatedAt > 0L) dateFormat.format(Date(provider.updatedAt)) else "未更新",
+                                        onUpdate = { onUpdateProvider(provider) },
+                                    )
+                                    if (idx < proxyProviders.lastIndex) ClashRowDivider(startIndent = 16.dp)
+                                }
                             }
                         }
-                    }
-                }
-                if (ruleProviders.isNotEmpty()) {
-                    item {
-                        ClashGroupedSection(title = "规则集 (${ruleProviders.size})") {
-                            ruleProviders.forEachIndexed { idx, provider ->
-                                ProviderRow(
-                                    provider = provider,
-                                    isUpdating = "${provider.type}:${provider.name}" in state.updatingProviders,
-                                    onUpdate = { onUpdateProvider(provider) },
-                                )
-                                if (idx < ruleProviders.lastIndex) ClashRowDivider()
+
+                        if (ruleProviders.isNotEmpty()) {
+                            ClashGroupedSection(title = "规则提供者 (${ruleProviders.size})") {
+                                ruleProviders.forEachIndexed { idx, provider ->
+                                    ProviderRow(
+                                        provider = provider,
+                                        updating = "${provider.type}:${provider.name}" in state.updatingProviders,
+                                        updatedText = if (provider.updatedAt > 0L) dateFormat.format(Date(provider.updatedAt)) else "未更新",
+                                        onUpdate = { onUpdateProvider(provider) },
+                                    )
+                                    if (idx < ruleProviders.lastIndex) ClashRowDivider(startIndent = 16.dp)
+                                }
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(layout.bottomBarClearance))
                     }
                 }
-            }
             }
         }
     }
@@ -481,125 +1417,37 @@ fun ProvidersScreen(
 @Composable
 private fun ProviderRow(
     provider: Provider,
-    isUpdating: Boolean,
+    updating: Boolean,
+    updatedText: String,
     onUpdate: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
-    val updatedText = if (provider.updatedAt > 0L) {
-        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(provider.updatedAt))
-    } else {
-        "未更新"
-    }
-
-    ClashGroupedRow(
-        icon = Icons.Rounded.Inventory2,
-        iconColor = ClashColors.BadgeOrange,
-        title = provider.name,
-        subtitle = "${provider.vehicleType} · 更新于 $updatedText",
-        showChevron = false,
-        trailingContent = {
-            if (isUpdating) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = palette.accent,
-                )
-            } else {
-                IconButton(onClick = onUpdate) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "更新",
-                        tint = palette.accent,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        },
-    )
-}
-
-@Composable
-fun StagePlaceholderScreen(
-    title: String,
-    stageBadge: String,
-    description: String,
-    icon: ImageVector,
-    iconColor: Color,
-    onBack: (() -> Unit)?,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    val palette = LocalClashPalette.current
-    val layout = LocalClashAdaptiveLayout.current
-    Column(
+    Row(
         modifier = Modifier
-            .fillMaxSize()
-            .background(palette.canvas),
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        ClashTopBar(title = title, onBack = onBack)
-
-        ClashAdaptiveContainer(
-            maxWidth = layout.listMaxWidth,
-            modifier = Modifier.weight(1f),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = layout.horizontalPadding, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                ClashCard(cornerRadius = layout.cardCornerRadius) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        ClashIconBadge(
-                            icon = icon,
-                            backgroundColor = iconColor,
-                            size = 56.dp,
-                            iconSize = 32.dp,
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = palette.accent.copy(alpha = 0.12f),
-                        ) {
-                            Text(
-                                text = stageBadge,
-                                color = palette.accent,
-                                fontSize = layout.sp(12f),
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = title,
-                            color = palette.textPrimary,
-                            fontSize = layout.sp(20f),
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = description,
-                            color = palette.textSecondary,
-                            fontSize = layout.sp(14f),
-                            lineHeight = layout.sp(20f),
-                        )
-                        if (!actionLabel.isNullOrBlank() && onAction != null) {
-                            Spacer(modifier = Modifier.height(20.dp))
-                            Button(
-                                onClick = onAction,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                            ) {
-                                Text(actionLabel, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = provider.name,
+                color = palette.textPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${provider.vehicleType.name} · 更新于 $updatedText",
+                color = palette.textSecondary,
+                fontSize = 12.5.sp,
+            )
+        }
+        if (updating) {
+            LatencySpinningArc(size = 18.dp, color = palette.accent)
+        } else {
+            IosCircleIconButton(onClick = onUpdate) {
+                Icon(Icons.Rounded.Refresh, "更新", tint = palette.accent, modifier = Modifier.size(17.dp))
             }
         }
     }

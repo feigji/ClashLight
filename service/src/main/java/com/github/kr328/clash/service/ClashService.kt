@@ -28,10 +28,8 @@ class ClashService : BaseService() {
         val config = install(ConfigurationModule(self))
         val network = install(NetworkObserveModule(self))
 
-        if (store.dynamicNotification)
-            install(DynamicNotificationModule(self))
-        else
-            install(StaticNotificationModule(self))
+        // Always use minimal static foreground notification (no real-time speed card).
+        install(StaticNotificationModule(self))
 
         install(AppListCacheModule(self))
         install(TimeZoneModule(self))

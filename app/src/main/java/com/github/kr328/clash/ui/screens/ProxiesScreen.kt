@@ -1,9 +1,14 @@
 package com.github.kr328.clash.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,108 +18,169 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.kr328.clash.core.model.Provider
 import com.github.kr328.clash.core.model.Proxy
+import com.github.kr328.clash.core.model.ProxyGroup
 import com.github.kr328.clash.core.model.ProxySort
+import com.github.kr328.clash.core.model.TunnelState
+import com.github.kr328.clash.ui.components.ClashCard
+import com.github.kr328.clash.ui.components.ClashSegmentedControl
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.components.IosBounceLazyColumn
+import com.github.kr328.clash.ui.components.IosCircleIconButton
+import com.github.kr328.clash.ui.components.IosMotion
 import com.github.kr328.clash.ui.components.LatencySpinningArc
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
+import com.github.kr328.clash.ui.state.ProxyRowDensity
 import com.github.kr328.clash.ui.theme.ClashColors
+import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+/**
+ * Exact iOS Proxies page replica (ClashProxiesSystemList.swift + ClashProxiesView.swift):
+ * - Inset-grouped section card per proxy group (26dp radius, 24dp section gap)
+ * - Keeps 1 group open on entry (proxiesKeepsOneGroupOpen), tap header toggles with 200ms easeInOut
+ * - Group header: name (17sp SemiBold), kind · activeNode (11.5sp), live delay, Locate/Test/Count/Chevron
+ * - Node rows: 18dp checkmark gutter, Standard (2-line with protocol) or Compact (1-line), trailing 36dp+ latency button
+ * - Exact iOS latency thresholds: <800ms Green, 800..1599ms Yellow, >=1600ms Orange, timeout = 8dp red dot
+ * - Toolbar: Test-All sweep with live progress, Fold/Unfold, Refresh, Display Options sheet
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProxiesScreen(
     state: ClashUiState,
-    listState: LazyListState = rememberLazyListState(),
     onBack: (() -> Unit)?,
-    onSelectProxy: (group: String, proxy: String) -> Unit,
-    onTestGroup: (group: String) -> Unit,
-    onSetSort: (ProxySort) -> Unit,
-    onSetColumns: (Int) -> Unit,
-    onSetExcludeNotSelectable: (Boolean) -> Unit,
+    onSelectProxy: (groupName: String, proxyName: String) -> Unit,
+    onTestGroup: (groupName: String) -> Unit,
+    onTestSingleNode: (groupName: String, proxyName: String) -> Unit,
+    onSweepAll: () -> Unit,
     onRefresh: () -> Unit,
+    onUpdateProvider: (Provider) -> Unit,
+    onSortChange: (ProxySort) -> Unit,
+    onDensityChange: (ProxyRowDensity) -> Unit,
+    onExcludeNotSelectableChange: (Boolean) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
-    val haptic = LocalHapticFeedback.current
-    var selectedGroup by rememberSaveable { mutableStateOf(state.proxyGroupNames.firstOrNull().orEmpty()) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var tabletColumns by rememberSaveable { mutableIntStateOf(2) }
-    var showMenu by remember { mutableStateOf(false) }
+    var expandedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var lastExpandedGroup by rememberSaveable { mutableStateOf<String?>(null) }
+    var userFoldedAll by rememberSaveable { mutableStateOf(false) }
+    var showDisplayOptions by remember { mutableStateOf(false) }
 
-    // Tablet landscape defaults to 2 columns (matches iOS ClashProxyBrowsing.columnCount & addendum 2);
-    // Compact (phone & tablet portrait) respects user preference (1 or 2).
-    val effectiveColumns = if (layout.isTabletLandscape) {
-        tabletColumns.coerceIn(2, 3)
-    } else {
-        state.proxyColumns.coerceIn(1, 2)
-    }
+    val visibleGroupNames = state.proxyGroupNames
+    val isSearching = searchQuery.isNotBlank()
 
-    LaunchedEffect(Unit) {
-        onRefresh()
-    }
-
-    LaunchedEffect(state.proxyGroupNames) {
-        if (selectedGroup.isBlank() || selectedGroup !in state.proxyGroupNames) {
-            selectedGroup = state.proxyGroupNames.firstOrNull().orEmpty()
+    // ClashPlatformLayout.proxiesKeepsOneGroupOpen = true on iOS (ClashProxiesView.swift:2842-2863)
+    LaunchedEffect(visibleGroupNames) {
+        if (!isSearching && !userFoldedAll && expandedGroups.none { it in visibleGroupNames } && visibleGroupNames.isNotEmpty()) {
+            val preferred = lastExpandedGroup?.takeIf { it in visibleGroupNames }
+                ?: visibleGroupNames.firstOrNull { !it.equals("GLOBAL", ignoreCase = true) }
+                ?: visibleGroupNames.first()
+            expandedGroups = setOf(preferred)
+            lastExpandedGroup = preferred
         }
     }
 
-    val currentGroup = state.proxyGroups[selectedGroup]
-    val isTesting = selectedGroup in state.testingGroups
-    val filteredProxies = remember(currentGroup, searchQuery) {
-        val list = currentGroup?.proxies.orEmpty()
-        if (searchQuery.isBlank()) list
-        else list.filter {
-            it.name.contains(searchQuery, ignoreCase = true) ||
-                it.title.contains(searchQuery, ignoreCase = true) ||
-                it.type.contains(searchQuery, ignoreCase = true)
+    val filteredGroups = remember(
+        visibleGroupNames,
+        state.proxyGroups,
+        searchQuery,
+        state.proxySort,
+        state.singleNodeDelays,
+        state.testingNodes,
+    ) {
+        val q = searchQuery.trim()
+        visibleGroupNames.mapNotNull { name ->
+            val group = state.proxyGroups[name] ?: return@mapNotNull null
+            val sorted = sortGroupMembers(
+                proxies = group.proxies,
+                sort = state.proxySort,
+                singleNodeDelays = state.singleNodeDelays,
+                testingNodes = state.testingNodes,
+            )
+            if (q.isEmpty()) {
+                name to group.copy(proxies = sorted)
+            } else {
+                val groupMatches = name.contains(q, ignoreCase = true)
+                val matchingMembers = if (groupMatches) {
+                    sorted
+                } else {
+                    sorted.filter { p ->
+                        p.name.contains(q, ignoreCase = true) ||
+                            p.title.contains(q, ignoreCase = true) ||
+                            p.type.contains(q, ignoreCase = true)
+                    }
+                }
+                if (matchingMembers.isEmpty() && !groupMatches) null
+                else name to group.copy(proxies = matchingMembers)
+            }
         }
     }
+
+    val proxyProviders = remember(state.providers) {
+        state.providers.filter { it.type == Provider.Type.Proxy }
+    }
+
+    val anyExpanded = expandedGroups.any { it in visibleGroupNames }
 
     Column(
         modifier = Modifier
@@ -124,243 +190,421 @@ fun ProxiesScreen(
         ClashTopBar(
             title = "代理",
             onBack = onBack,
-            maxContentWidth = layout.gridMaxWidth,
+            centeredTitle = onBack != null,
+            maxContentWidth = layout.detailMaxWidth,
             actions = {
-                if (selectedGroup.isNotBlank()) {
-                    IconButton(
-                        onClick = { onTestGroup(selectedGroup) },
-                        enabled = !isTesting,
+                // 1. Test All / Sweep (ClashSweepToolbarButton)
+                val sweep = state.sweepProgress
+                if (sweep != null) {
+                    Surface(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onSweepAll),
+                        shape = CircleShape,
+                        color = palette.card,
+                        border = BorderStroke(0.5.dp, palette.cardBorder),
                     ) {
-                        if (isTesting) {
-                            LatencySpinningArc(color = palette.accent, size = 20.dp)
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Bolt,
-                                contentDescription = "测速",
-                                tint = palette.accent,
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            LatencySpinningArc(size = 13.dp, color = palette.accent)
+                            Text(
+                                text = "${sweep.first}/${sweep.second}",
+                                color = palette.textSecondary,
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
                             )
                         }
+                    }
+                } else {
+                    IosCircleIconButton(onClick = onSweepAll) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = "全部测速",
+                            tint = if (state.isRunning) palette.accent else palette.textTertiary,
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
                 }
-                Box {
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "排序与视图",
-                            tint = palette.textPrimary,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("默认排序${if (state.proxySort == ProxySort.Default) " ✓" else ""}") },
-                            onClick = {
-                                showMenu = false
-                                onSetSort(ProxySort.Default)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("按名称排序${if (state.proxySort == ProxySort.Title) " ✓" else ""}") },
-                            onClick = {
-                                showMenu = false
-                                onSetSort(ProxySort.Title)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("按延迟排序${if (state.proxySort == ProxySort.Delay) " ✓" else ""}") },
-                            onClick = {
-                                showMenu = false
-                                onSetSort(ProxySort.Delay)
-                            },
-                        )
-                        if (layout.isTabletLandscape) {
-                            DropdownMenuItem(
-                                text = { Text(if (effectiveColumns == 2) "切换为三列视图" else "切换为双列视图") },
-                                onClick = {
-                                    showMenu = false
-                                    tabletColumns = if (effectiveColumns == 2) 3 else 2
-                                },
-                            )
+
+                // 2. Fold / Unfold All (ClashProxiesView.swift:2882-2905)
+                IosCircleIconButton(
+                    onClick = {
+                        if (anyExpanded) {
+                            lastExpandedGroup = expandedGroups.firstOrNull { it in visibleGroupNames }
+                            expandedGroups = emptySet()
+                            userFoldedAll = true
                         } else {
-                            DropdownMenuItem(
-                                text = { Text(if (state.proxyColumns == 2) "切换为单列视图" else "切换为双列视图") },
-                                onClick = {
-                                    showMenu = false
-                                    onSetColumns(if (state.proxyColumns == 2) 1 else 2)
-                                },
-                            )
+                            val target = lastExpandedGroup?.takeIf { it in visibleGroupNames }
+                                ?: visibleGroupNames.firstOrNull()
+                            if (target != null) {
+                                expandedGroups = setOf(target)
+                                lastExpandedGroup = target
+                                userFoldedAll = false
+                            }
                         }
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (state.proxyExcludeNotSelectable) "显示不可选策略组" else "隐藏不可选策略组"
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                onSetExcludeNotSelectable(!state.proxyExcludeNotSelectable)
-                            },
-                        )
-                    }
+                    },
+                ) {
+                    Icon(
+                        imageVector = if (anyExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
+                        contentDescription = if (anyExpanded) "折叠全部" else "展开分组",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+
+                // 3. Refresh
+                IosCircleIconButton(onClick = onRefresh) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "刷新",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                // 4. Display Options (slider.horizontal.3)
+                IosCircleIconButton(onClick = { showDisplayOptions = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "显示选项",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             },
         )
 
-        if (state.proxyGroupNames.isEmpty()) {
+        // Search Bar (ClashProxiesView .searchable prompt "搜索代理")
+        ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(horizontal = layout.horizontalPadding, vertical = 8.dp),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = if (state.isRunning) "当前配置暂无可用策略组" else "服务未启动",
-                        color = palette.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = if (state.isRunning) "请检查配置文件中的 proxy-groups" else "请返回首页启动连接后再选择节点与测速",
-                        color = palette.textSecondary,
-                        fontSize = 14.sp,
-                    )
-                }
-            }
-            return
-        }
-
-        ClashAdaptiveContainer(
-            maxWidth = layout.gridMaxWidth,
-            modifier = Modifier.weight(1f),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Group selector pills
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = layout.horizontalPadding, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Surface(
+                    shape = CircleShape,
+                    color = palette.card,
+                    border = BorderStroke(0.5.dp, palette.cardBorder),
                 ) {
-                    state.proxyGroupNames.forEach { groupName ->
-                        val isSelected = groupName == selectedGroup
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isSelected) palette.accent else palette.card,
-                            border = if (isSelected) null else BorderStroke(0.5.dp, palette.cardBorder),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { selectedGroup = groupName },
-                        ) {
-                            Text(
-                                text = groupName,
-                                color = if (isSelected) Color.White else palette.textPrimary,
-                                fontSize = layout.sp(14f),
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                }
-
-                // Search box
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("搜索节点或类型…", fontSize = layout.sp(14f), color = palette.textSecondary) },
-                    leadingIcon = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = null,
                             tint = palette.textSecondary,
                             modifier = Modifier.size(18.dp),
                         )
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = palette.card,
-                        unfocusedContainerColor = palette.card,
-                        focusedBorderColor = palette.accent,
-                        unfocusedBorderColor = palette.cardBorder,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = layout.horizontalPadding, vertical = 4.dp),
-                )
-
-                // Group header summary
-                if (currentGroup != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = layout.horizontalPadding + 4.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "${currentGroup.type} · 当前：${currentGroup.now.ifBlank { "未选" }}",
-                            color = palette.textSecondary,
-                            fontSize = layout.sp(13f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "${filteredProxies.size} 个节点",
-                            color = palette.textSecondary,
-                            fontSize = layout.sp(13f),
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                    }
-                }
-
-                val selectable = currentGroup?.type == "Selector"
-                val rows = remember(filteredProxies, effectiveColumns) {
-                    filteredProxies.chunked(effectiveColumns)
-                }
-
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .navigationBarsPadding(),
-                    contentPadding = PaddingValues(
-                        start = layout.horizontalPadding,
-                        end = layout.horizontalPadding,
-                        top = 4.dp,
-                        bottom = 28.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(if (layout.isTabletLandscape) 12.dp else 10.dp),
-                ) {
-                    items(rows, key = { row -> row.joinToString("|") { it.name } }) { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(if (layout.isTabletLandscape) 12.dp else 10.dp),
-                        ) {
-                            rowItems.forEach { proxy ->
-                                val isSelected = proxy.name == currentGroup?.now
-                                ProxyNodeCard(
-                                    proxy = proxy,
-                                    isSelected = isSelected,
-                                    isTesting = isTesting,
-                                    selectable = selectable,
-                                    onClick = {
-                                        if (selectable) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelectProxy(selectedGroup, proxy.name)
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "搜索代理",
+                                    color = palette.textSecondary,
+                                    fontSize = 15.sp,
                                 )
                             }
-                            repeat((effectiveColumns - rowItems.size).coerceAtLeast(0)) {
-                                Spacer(modifier = Modifier.weight(1f))
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = palette.textPrimary,
+                                    fontSize = 15.sp,
+                                ),
+                                cursorBrush = SolidColor(palette.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "清除搜索",
+                                tint = palette.textSecondary,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .clickable { searchQuery = "" },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Empty / Direct / Disconnected states (ClashProxiesSystemList.swift:153-253)
+        when {
+            state.outboundMode == TunnelState.Mode.Direct -> {
+                ProxyEmptyStateBox(
+                    icon = Icons.AutoMirrored.Rounded.CompareArrows,
+                    title = "直连模式",
+                    message = "当前未使用代理。切换到「规则」或「全局」模式即可选择节点。",
+                )
+            }
+            visibleGroupNames.isEmpty() && !state.isRunning -> {
+                ProxyEmptyStateBox(
+                    icon = Icons.Rounded.Dns,
+                    title = "启动连接以查看代理",
+                    message = "连接启动后将实时加载策略分组与节点延迟。",
+                )
+            }
+            visibleGroupNames.isEmpty() -> {
+                ProxyEmptyStateBox(
+                    icon = Icons.Rounded.Dns,
+                    title = "暂无代理",
+                    message = "当前配置尚未包含可用代理分组或节点。",
+                )
+            }
+            filteredGroups.isEmpty() && isSearching -> {
+                ProxyEmptyStateBox(
+                    icon = Icons.Rounded.Search,
+                    title = "未找到「$searchQuery」",
+                    message = "请尝试其他节点名称或协议关键词。",
+                )
+            }
+            else -> {
+                IosBounceLazyColumn(
+                    modifier = Modifier.weight(1f),
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        top = ClashMetrics.SpacingCompact,
+                        bottom = layout.bottomBarClearance,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                ) {
+                    if (!state.isRunning) {
+                        item(key = "offline_notice") {
+                            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                                Text(
+                                    text = "连接后测速可获得实时延迟",
+                                    color = palette.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    modifier = Modifier.padding(horizontal = layout.horizontalPadding + 4.dp),
+                                )
                             }
+                        }
+                    }
+
+                    items(
+                        items = filteredGroups,
+                        key = { (groupName, _) -> "group:$groupName" },
+                    ) { (groupName, group) ->
+                        val isOpen = isSearching || groupName in expandedGroups
+                        val isGroupTesting = groupName in state.testingGroups
+
+                        ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                            Box(modifier = Modifier.padding(horizontal = layout.horizontalPadding)) {
+                                ProxyGroupSectionCard(
+                                    groupName = groupName,
+                                    group = group,
+                                    allGroups = state.proxyGroups,
+                                    isOpen = isOpen,
+                                    isRunning = state.isRunning,
+                                    isGroupTesting = isGroupTesting,
+                                    testingNodes = state.testingNodes,
+                                    singleNodeDelays = state.singleNodeDelays,
+                                    density = state.proxyRowDensity,
+                                    onToggleExpand = {
+                                        if (groupName in expandedGroups) {
+                                            expandedGroups = expandedGroups - groupName
+                                            if (expandedGroups.isEmpty()) userFoldedAll = true
+                                        } else {
+                                            expandedGroups = expandedGroups + groupName
+                                            lastExpandedGroup = groupName
+                                            userFoldedAll = false
+                                        }
+                                    },
+                                    onLocateCurrent = {
+                                        if (groupName !in expandedGroups) {
+                                            expandedGroups = expandedGroups + groupName
+                                            lastExpandedGroup = groupName
+                                            userFoldedAll = false
+                                        }
+                                        val idx = filteredGroups.indexOfFirst { it.first == groupName }
+                                        if (idx >= 0) {
+                                            scope.launch {
+                                                delay(180)
+                                                listState.animateScrollToItem(idx)
+                                            }
+                                        }
+                                    },
+                                    onTestGroup = { onTestGroup(groupName) },
+                                    onSelectProxy = { proxyName -> onSelectProxy(groupName, proxyName) },
+                                    onTestNode = { proxyName -> onTestSingleNode(groupName, proxyName) },
+                                )
+                            }
+                        }
+                    }
+
+                    // Proxy Providers section (ClashProxiesSystemList.swift:448-524)
+                    if (proxyProviders.isNotEmpty() && !isSearching) {
+                        item(key = "proxy_providers") {
+                            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = layout.horizontalPadding),
+                                ) {
+                                    Text(
+                                        text = "代理集合 (${proxyProviders.size})",
+                                        color = palette.textSecondary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+                                    )
+                                    ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+                                        proxyProviders.forEachIndexed { idx, provider ->
+                                            val updating = "${provider.type}:${provider.name}" in state.updatingProviders
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = provider.name,
+                                                        color = palette.textPrimary,
+                                                        fontSize = 15.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = provider.vehicleType.name,
+                                                        color = palette.textSecondary,
+                                                        fontSize = 12.sp,
+                                                    )
+                                                }
+                                                if (updating) {
+                                                    LatencySpinningArc(size = 16.dp, color = palette.accent)
+                                                } else {
+                                                    IconButton(
+                                                        onClick = { onUpdateProvider(provider) },
+                                                        modifier = Modifier.size(34.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Refresh,
+                                                            contentDescription = "更新代理集合",
+                                                            tint = palette.accent,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (idx < proxyProviders.lastIndex) {
+                                                HorizontalDivider(
+                                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                                    thickness = 0.5.dp,
+                                                    color = palette.divider,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // iOS Display Options Sheet (ClashProxiesDisplayOptionsView, ClashProxiesView.swift:4156-4323)
+    if (showDisplayOptions) {
+        ModalBottomSheet(
+            onDismissRequest = { showDisplayOptions = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = palette.canvas,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                Text(
+                    text = "显示选项",
+                    color = palette.textPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+
+                ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "排序",
+                                color = palette.textSecondary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            val sortOptions = listOf(ProxySort.Default, ProxySort.Delay, ProxySort.Title)
+                            ClashSegmentedControl(
+                                options = listOf("默认", "延迟", "名称"),
+                                selectedIndex = sortOptions.indexOf(state.proxySort).coerceAtLeast(0),
+                                onSelect = { idx -> onSortChange(sortOptions[idx]) },
+                            )
+                        }
+
+                        HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "节点行样式",
+                                color = palette.textSecondary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            val densities = listOf(ProxyRowDensity.Standard, ProxyRowDensity.Compact)
+                            ClashSegmentedControl(
+                                options = densities.map { it.label },
+                                selectedIndex = densities.indexOf(state.proxyRowDensity).coerceAtLeast(0),
+                                onSelect = { idx -> onDensityChange(densities[idx]) },
+                            )
+                        }
+
+                        HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "隐藏不可切换分组",
+                                    color = palette.textPrimary,
+                                    fontSize = 15.5.sp,
+                                )
+                                Text(
+                                    text = "仅显示支持手动选节点的策略组",
+                                    color = palette.textSecondary,
+                                    fontSize = 12.5.sp,
+                                )
+                            }
+                            Switch(
+                                checked = state.proxyExcludeNotSelectable,
+                                onCheckedChange = onExcludeNotSelectableChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = palette.accent,
+                                    checkedThumbColor = Color.White,
+                                ),
+                            )
                         }
                     }
                 }
@@ -369,101 +613,427 @@ fun ProxiesScreen(
     }
 }
 
+/**
+ * Inset-grouped section card for one Proxy Group (ClashProxiesSystemList.swift:256-346, 1414-1848).
+ */
 @Composable
-private fun ProxyNodeCard(
-    proxy: Proxy,
-    isSelected: Boolean,
-    isTesting: Boolean,
-    selectable: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+private fun ProxyGroupSectionCard(
+    groupName: String,
+    group: ProxyGroup,
+    allGroups: Map<String, ProxyGroup>,
+    isOpen: Boolean,
+    isRunning: Boolean,
+    isGroupTesting: Boolean,
+    testingNodes: Set<String>,
+    singleNodeDelays: Map<String, Int>,
+    density: ProxyRowDensity,
+    onToggleExpand: () -> Unit,
+    onLocateCurrent: () -> Unit,
+    onTestGroup: () -> Unit,
+    onSelectProxy: (String) -> Unit,
+    onTestNode: (String) -> Unit,
 ) {
     val palette = LocalClashPalette.current
-    val layout = LocalClashAdaptiveLayout.current
-    val delayText = when {
-        proxy.delay in 1..65534 -> "${proxy.delay} ms"
-        proxy.delay >= 65535 -> "超时"
-        else -> ""
+    val activeMember = remember(group, singleNodeDelays) {
+        group.proxies.firstOrNull { it.name == group.now }
     }
-    val delayColor = when {
-        proxy.delay in 1..199 -> ClashColors.StatusGreen
-        proxy.delay in 200..499 -> ClashColors.StatusOrange
-        proxy.delay >= 500 -> ClashColors.StatusRed
-        else -> palette.textSecondary
+    val activeDelay = remember(activeMember, singleNodeDelays) {
+        if (activeMember == null) null
+        else resolveDisplayDelay(activeMember, singleNodeDelays)
     }
+    val countLabel = if (group.proxies.size > 999) "999+" else group.proxies.size.toString()
+    val kindLabel = localizeGroupKind(group.type)
 
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = selectable, onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        color = if (isSelected) palette.accent.copy(alpha = 0.12f) else palette.card,
-        border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 0.5.dp,
-            color = if (isSelected) palette.accent else palette.cardBorder,
-        ),
-        shadowElevation = if (isSelected) 0.dp else 0.5.dp,
-    ) {
-        Column(
+    ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+        // Group Header Row (ClashProxyGroupHeaderRow)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    horizontal = if (layout.isTabletLandscape) 16.dp else 14.dp,
-                    vertical = if (layout.isTabletLandscape) 14.dp else 12.dp,
-                ),
+                .clickable(onClick = onToggleExpand)
+                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = proxy.title.ifBlank { proxy.name },
-                    color = if (isSelected) palette.accent else palette.textPrimary,
-                    fontSize = layout.sp(15f),
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    text = groupName,
+                    color = palette.textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
-                if (isSelected) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "已选",
-                        tint = palette.accent,
-                        modifier = Modifier.size(16.dp),
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = if (group.now.isNotBlank()) "$kindLabel · ${group.now}" else "$kindLabel · 无节点",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (activeDelay != null && activeDelay > 0) {
+                        Text(
+                            text = "$activeDelay ms",
+                            color = latencyColor(activeDelay, palette.latencyYellow),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
+            // Trailing header action slots (ClashProxiesSystemList.swift:1528-1650)
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                if (group.now.isNotBlank()) {
+                    IconButton(
+                        onClick = onLocateCurrent,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = "定位当前节点",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = isRunning && !isGroupTesting, onClick = onTestGroup),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isGroupTesting) {
+                        LatencySpinningArc(size = 13.dp, color = palette.textSecondary)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = "分组测速",
+                            tint = if (isRunning) palette.accent else palette.textTertiary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.padding(start = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = countLabel,
+                        color = palette.textSecondary,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(
+                        imageVector = if (isOpen) Icons.Rounded.KeyboardArrowDown
+                        else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = palette.textTertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        // Member rows with iOS 0.2s easeInOut fold/unfold (ClashProxiesView.swift:2823)
+        AnimatedVisibility(
+            visible = isOpen && group.proxies.isNotEmpty(),
+            enter = expandVertically(IosMotion.groupFoldTween()) + fadeIn(IosMotion.groupFoldTween()),
+            exit = shrinkVertically(IosMotion.groupFoldTween()) + fadeOut(IosMotion.groupFoldTween()),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    thickness = 0.5.dp,
+                    color = palette.divider,
+                )
+                group.proxies.forEachIndexed { idx, proxy ->
+                    val isSelected = proxy.name == group.now
+                    val isNodeTesting = isGroupTesting || proxy.name in testingNodes
+                    val effectiveDelay = resolveDisplayDelay(proxy, singleNodeDelays)
+                    val subGroupRoute = if (proxy.isGroup) allGroups[proxy.name]?.now else null
+
+                    ProxyMemberRow(
+                        proxy = proxy,
+                        subGroupRoute = subGroupRoute,
+                        isSelected = isSelected,
+                        isRunning = isRunning,
+                        isTesting = isNodeTesting,
+                        effectiveDelay = effectiveDelay,
+                        density = density,
+                        onSelect = { onSelectProxy(proxy.name) },
+                        onTest = { onTestNode(proxy.name) },
+                    )
+                    if (idx < group.proxies.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 46.dp, end = 16.dp),
+                            thickness = 0.5.dp,
+                            color = palette.divider,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Exact replica of iOS ClashProxyMemberListRow (ClashProxiesSystemList.swift:775-1208):
+ * - 18dp leading checkmark gutter
+ * - Standard (2-line: 15sp title + 11.5sp protocol/sub-group route) or Compact (1-line)
+ * - Trailing 36dp+ latency button: untested=bolt, testing=15dp arc, measured=ms (green/yellow/orange), failed=8dp red dot
+ */
+@Composable
+private fun ProxyMemberRow(
+    proxy: Proxy,
+    subGroupRoute: String?,
+    isSelected: Boolean,
+    isRunning: Boolean,
+    isTesting: Boolean,
+    effectiveDelay: Int?,
+    density: ProxyRowDensity,
+    onSelect: () -> Unit,
+    onTest: () -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val displayTitle = proxy.title.ifBlank { proxy.name }
+    val subtitle = remember(proxy, subGroupRoute) {
+        when {
+            proxy.isGroup && !subGroupRoute.isNullOrBlank() -> "${localizeGroupKind(proxy.type)} · $subGroupRoute"
+            proxy.isGroup -> localizeGroupKind(proxy.type)
+            else -> proxy.type.uppercase()
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onSelect,
+            )
+            .padding(
+                start = 16.dp,
+                end = 12.dp,
+                top = if (density == ProxyRowDensity.Compact) 11.dp else 10.dp,
+                bottom = if (density == ProxyRowDensity.Compact) 11.dp else 10.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 18dp leading checkmark gutter (ClashProxiesSystemList.swift:790-798)
+        Box(
+            modifier = Modifier.width(18.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "已选中",
+                    tint = palette.accent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(ClashMetrics.SpacingRow))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = displayTitle,
+                color = if (isSelected) palette.accent else palette.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (density == ProxyRowDensity.Standard && subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = proxy.subtitle.ifBlank { proxy.type },
+                    text = subtitle,
                     color = palette.textSecondary,
-                    fontSize = layout.sp(12f),
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                if (isTesting) {
-                    LatencySpinningArc(color = palette.accent, size = 14.dp, strokeWidth = 1.8.dp)
-                } else if (delayText.isNotEmpty()) {
+            }
+        }
+
+        Spacer(modifier = Modifier.width(ClashMetrics.SpacingCompact))
+
+        // Independent single-node latency test slot (minWidth 48dp for comfortable touch + alignment)
+        Box(
+            modifier = Modifier
+                .width(56.dp)
+                .height(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = isRunning && !isTesting, onClick = onTest),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            when {
+                isTesting -> {
+                    LatencySpinningArc(
+                        size = 15.dp,
+                        strokeWidth = 1.8.dp,
+                        color = palette.textSecondary,
+                    )
+                }
+                effectiveDelay != null && effectiveDelay > 0 -> {
                     Text(
-                        text = delayText,
-                        color = delayColor,
-                        fontSize = layout.sp(12f),
+                        text = "${effectiveDelay}ms",
+                        color = latencyColor(effectiveDelay, palette.latencyYellow),
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                    )
+                }
+                effectiveDelay == -1 -> {
+                    // Exact iOS failed/timed-out indicator: 8pt solid red circle (ClashProxiesSystemList.swift:1150-1207)
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(ClashColors.StatusRed),
+                    )
+                }
+                else -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = "测试延迟",
+                        tint = if (isRunning) palette.accent else palette.textTertiary,
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ProxyEmptyStateBox(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    message: String,
+) {
+    val palette = LocalClashPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = palette.textTertiary,
+                modifier = Modifier.size(44.dp),
+            )
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = message,
+                color = palette.textSecondary,
+                fontSize = 13.5.sp,
+            )
+        }
+    }
+}
+
+/**
+ * Resolves displayed latency:
+ * - > 0: valid ms
+ * - -1: explicitly failed / timed out (renders 8dp solid red dot)
+ * - null: untested (renders bolt icon)
+ */
+private fun resolveDisplayDelay(
+    proxy: Proxy,
+    singleNodeDelays: Map<String, Int>,
+): Int? {
+    singleNodeDelays[proxy.name]?.let { override ->
+        return if (override > 0) override else -1
+    }
+    return when {
+        proxy.delay in 1..65534 -> proxy.delay
+        proxy.delay >= 65535 -> -1
+        else -> null
+    }
+}
+
+/**
+ * Exact iOS latency thresholds (ClashProxiesSnapshot.swift:165-171):
+ * - 1 ..< 800 ms   -> Green
+ * - 800 ..< 1600 ms -> Yellow
+ * - >= 1600 ms     -> Orange
+ */
+private fun latencyColor(delayMs: Int, yellowColor: Color): Color = when {
+    delayMs < 800 -> ClashColors.StatusGreen
+    delayMs < 1600 -> yellowColor
+    else -> ClashColors.StatusOrange
+}
+
+/**
+ * Matches iOS Delay sort order (ClashProxiesSnapshot.swift:1252-1281):
+ * measured ascending < testing < untested < failed/timeout.
+ */
+private fun sortGroupMembers(
+    proxies: List<Proxy>,
+    sort: ProxySort,
+    singleNodeDelays: Map<String, Int>,
+    testingNodes: Set<String>,
+): List<Proxy> = when (sort) {
+    ProxySort.Default -> proxies
+    ProxySort.Title -> proxies.sortedBy { it.title.ifBlank { it.name }.lowercase() }
+    ProxySort.Delay -> proxies.withIndex().sortedWith(
+        compareBy<IndexedValue<Proxy>>(
+            { indexed ->
+                val p = indexed.value
+                val d = resolveDisplayDelay(p, singleNodeDelays)
+                when {
+                    d != null && d > 0 -> 0
+                    p.name in testingNodes -> 1
+                    d == null -> 2
+                    else -> 3
+                }
+            },
+            { indexed ->
+                val d = resolveDisplayDelay(indexed.value, singleNodeDelays)
+                if (d != null && d > 0) d else Int.MAX_VALUE
+            },
+            { it.index },
+        )
+    ).map { it.value }
+}
+
+private fun localizeGroupKind(type: String): String = when (type.lowercase()) {
+    "selector", "select" -> "手动选择"
+    "urltest", "url-test" -> "自动测速"
+    "fallback" -> "故障转移"
+    "loadbalance", "load-balance" -> "负载均衡"
+    "relay" -> "链式代理"
+    "direct" -> "直连"
+    "reject", "rejectdrop" -> "拒绝"
+    else -> type
 }

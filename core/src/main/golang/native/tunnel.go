@@ -109,3 +109,46 @@ func updateProvider(completable unsafe.Pointer, pType C.c_string, name C.c_strin
 func suspend(suspended C.int) {
 	tunnel.Suspend(suspended != 0)
 }
+
+//export queryRules
+func queryRules() *C.char {
+	return marshalJson(tunnel.QueryRules())
+}
+
+//export queryConnections
+func queryConnections() *C.char {
+	return marshalJson(tunnel.QueryConnections())
+}
+
+//export closeConnection
+func closeConnection(id C.c_string) C.int {
+	if tunnel.CloseConnection(C.GoString(id)) {
+		return 1
+	}
+	return 0
+}
+
+//export closeAllConnections
+func closeAllConnections() {
+	tunnel.CloseAllConnections()
+}
+
+//export queryRuntimeStats
+func queryRuntimeStats() *C.char {
+	return marshalJson(tunnel.QueryRuntimeStats())
+}
+
+//export urlTestProxy
+func urlTestProxy(name C.c_string, testUrl C.c_string, timeoutMs C.int) C.int {
+	return C.int(tunnel.UrlTestProxy(C.GoString(name), C.GoString(testUrl), int(timeoutMs)))
+}
+
+//export queryDns
+func queryDns(host C.c_string, recordType C.c_string) *C.char {
+	return marshalJson(tunnel.QueryDns(C.GoString(host), C.GoString(recordType)))
+}
+
+//export flushDnsCache
+func flushDnsCache() {
+	tunnel.FlushDnsCache()
+}

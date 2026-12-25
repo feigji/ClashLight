@@ -110,7 +110,7 @@ class TileService : TileService() {
         tile.state = if (clashRunning) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.label = "ClashLight"
+            tile.label = "Clash Light"
             tile.subtitle = when {
                 starting && currentProfile.isEmpty() -> "启动中…"
                 clashRunning && currentProfile.isNotEmpty() -> currentProfile
@@ -118,7 +118,7 @@ class TileService : TileService() {
                 else -> "已关闭"
             }
         } else {
-            tile.label = if (currentProfile.isEmpty()) "ClashLight" else currentProfile
+            tile.label = if (currentProfile.isEmpty()) "Clash Light" else currentProfile
         }
 
         tile.icon = Icon.createWithResource(this, R.drawable.ic_logo_service)

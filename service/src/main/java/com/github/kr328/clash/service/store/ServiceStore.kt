@@ -63,6 +63,6 @@ class ServiceStore(context: Context) {
 
     var dynamicNotification by store.boolean(
         key = "dynamic_notification",
-        defaultValue = true
+        defaultValue = false
     )
 }

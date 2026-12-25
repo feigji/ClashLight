@@ -89,6 +89,24 @@ class ClashManager(private val context: Context) : IClashManager,
         return Clash.updateProvider(type, name).await()
     }
 
+    override fun queryRulesJson(): String = Clash.queryRulesJson()
+
+    override fun queryConnectionsJson(): String = Clash.queryConnectionsJson()
+
+    override fun closeConnection(id: String): Boolean = Clash.closeConnection(id)
+
+    override fun closeAllConnections() = Clash.closeAllConnections()
+
+    override fun queryRuntimeStatsJson(): String = Clash.queryRuntimeStatsJson()
+
+    override suspend fun urlTestProxy(name: String, url: String, timeoutMs: Int): Int =
+        withContext(Dispatchers.IO) { Clash.urlTestProxy(name, url, timeoutMs) }
+
+    override suspend fun queryDnsJson(host: String, recordType: String): String =
+        withContext(Dispatchers.IO) { Clash.queryDnsJson(host, recordType) }
+
+    override fun flushDnsCache() = Clash.flushDnsCache()
+
     override fun setLogObserver(observer: ILogObserver?) {
         synchronized(this) {
             logReceiver?.apply {

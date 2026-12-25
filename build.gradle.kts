@@ -110,8 +110,8 @@ subprojects {
 
                 buildConfigField("boolean", "PREMIUM", "Boolean.parseBoolean(\"false\")")
 
-                resValue("string", "launch_name", "ClashLight")
-                resValue("string", "application_name", "ClashLight")
+                resValue("string", "launch_name", "Clash Light")
+                resValue("string", "application_name", "Clash Light")
 
                 if (isApp && !removeSuffix) {
                     applicationIdSuffix = ".alpha"
@@ -126,8 +126,8 @@ subprojects {
 
                 buildConfigField("boolean", "PREMIUM", "Boolean.parseBoolean(\"false\")")
 
-                resValue("string", "launch_name", "ClashLight")
-                resValue("string", "application_name", "ClashLight")
+                resValue("string", "launch_name", "Clash Light")
+                resValue("string", "application_name", "Clash Light")
 
                 if (isApp && !removeSuffix) {
                     applicationIdSuffix = ".meta"

@@ -1,50 +1,36 @@
 package com.github.kr328.clash.ui.screens
 
-import android.Manifest
 import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Contrast
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -60,20 +46,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import com.github.kr328.clash.RestartReceiver
+import com.github.kr328.clash.BuildConfig
 import com.github.kr328.clash.design.store.UiStore
-import com.github.kr328.clash.design.store.UiStore.Companion.mainActivityAlias
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.ui.components.ClashCard
+import com.github.kr328.clash.ui.components.ClashCatCircleIcon
 import com.github.kr328.clash.ui.components.ClashGroupedRow
 import com.github.kr328.clash.ui.components.ClashGroupedSection
-import com.github.kr328.clash.ui.components.ClashIconBadge
 import com.github.kr328.clash.ui.components.ClashRowDivider
+import com.github.kr328.clash.ui.components.ClashSegmentedControl
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
@@ -81,6 +70,8 @@ import com.github.kr328.clash.ui.state.SpeedUnit
 import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashAccent
 import com.github.kr328.clash.ui.theme.ClashColors
+import com.github.kr328.clash.ui.theme.ClashMetrics
+import com.github.kr328.clash.ui.theme.ClashThemeMode
 import com.github.kr328.clash.ui.theme.LocalClashPalette
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -88,182 +79,119 @@ import java.util.Locale
 
 @Composable
 fun VpnSettingsScreen(
-    state: ClashUiState,
-    uiStore: UiStore,
     serviceStore: ServiceStore,
     onBack: () -> Unit,
-    onOpenAccessControl: () -> Unit,
+    onSavedMessage: (String) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
-    var enableVpn by remember { mutableStateOf(uiStore.enableVpn) }
+
     var bypassPrivate by remember { mutableStateOf(serviceStore.bypassPrivateNetwork) }
     var dnsHijacking by remember { mutableStateOf(serviceStore.dnsHijacking) }
+    var systemProxy by remember { mutableStateOf(serviceStore.systemProxy) }
     var allowBypass by remember { mutableStateOf(serviceStore.allowBypass) }
     var allowIpv6 by remember { mutableStateOf(serviceStore.allowIpv6) }
-    var systemProxy by remember { mutableStateOf(serviceStore.systemProxy) }
     var tunStack by remember { mutableStateOf(serviceStore.tunStackMode) }
-    val stacks = listOf("system", "gvisor", "mixed", "mips")
-    val editable = !state.isRunning
+
+    val stacks = listOf("gvisor", "system", "mixed")
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.canvas),
     ) {
-        ClashTopBar(title = "VPN 与网络", onBack = onBack)
+        ClashTopBar(
+            title = "VPN",
+            onBack = onBack,
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
+        )
 
-        ClashAdaptiveContainer(
-            maxWidth = layout.listMaxWidth,
-            modifier = Modifier.weight(1f),
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(
-                    horizontal = layout.horizontalPadding,
-                    vertical = 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
-            ) {
-            if (state.isRunning) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = ClashColors.StatusOrange.copy(alpha = 0.14f),
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                ) {
+                    ClashGroupedSection(
+                        title = "路由与隧道",
+                        footer = "修改 VPN 隧道选项后，在下次启动连接时生效。",
                     ) {
-                        Text(
-                            text = "VPN 正在运行，部分隧道参数需停止服务后修改生效。",
-                            color = palette.textPrimary,
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-            }
-
-            item {
-                ClashGroupedSection(title = "路由与隧道") {
-                    ToggleRow(
-                        title = "启用 VPN 模式",
-                        subtitle = "关闭后仅运行代理服务（需手动配置代理端口）",
-                        checked = enableVpn,
-                        enabled = editable,
-                        onCheckedChange = {
-                            enableVpn = it
-                            uiStore.enableVpn = it
-                        },
-                    )
-                    ClashRowDivider(startIndent = 16.dp)
-                    ToggleRow(
-                        title = "绕过私有网络",
-                        subtitle = "局域网与保留地址不经过 TUN 虚拟网卡",
-                        checked = bypassPrivate,
-                        enabled = editable && enableVpn,
-                        onCheckedChange = {
-                            bypassPrivate = it
-                            serviceStore.bypassPrivateNetwork = it
-                        },
-                    )
-                    ClashRowDivider(startIndent = 16.dp)
-                    ToggleRow(
-                        title = "DNS 劫持",
-                        subtitle = "拦截 53 端口 DNS 请求交由 Clash 内核解析",
-                        checked = dnsHijacking,
-                        enabled = editable && enableVpn,
-                        onCheckedChange = {
-                            dnsHijacking = it
-                            serviceStore.dnsHijacking = it
-                        },
-                    )
-                    ClashRowDivider(startIndent = 16.dp)
-                    ToggleRow(
-                        title = "允许应用绕过 VPN",
-                        subtitle = "允许系统及特定应用主动绕过 VPN 隧道",
-                        checked = allowBypass,
-                        enabled = editable && enableVpn,
-                        onCheckedChange = {
-                            allowBypass = it
-                            serviceStore.allowBypass = it
-                        },
-                    )
-                    ClashRowDivider(startIndent = 16.dp)
-                    ToggleRow(
-                        title = "允许 IPv6",
-                        subtitle = "为 TUN 网卡分配 IPv6 地址与路由",
-                        checked = allowIpv6,
-                        enabled = editable && enableVpn,
-                        onCheckedChange = {
-                            allowIpv6 = it
-                            serviceStore.allowIpv6 = it
-                        },
-                    )
-                    ClashRowDivider(startIndent = 16.dp)
-                    ToggleRow(
-                        title = "系统 HTTP 代理",
-                        subtitle = "将本地 HTTP 代理同步附加到 Android VPN（API 29+）",
-                        checked = systemProxy,
-                        enabled = editable && enableVpn,
-                        onCheckedChange = {
-                            systemProxy = it
-                            serviceStore.systemProxy = it
-                        },
-                    )
-                }
-            }
-
-            item {
-                ClashGroupedSection(title = "TUN 协议栈模式") {
-                    stacks.forEachIndexed { idx, mode ->
-                        val selected = tunStack == mode
-                        ClashGroupedRow(
-                            title = mode.uppercase(Locale.US),
-                            subtitle = when (mode) {
-                                "system" -> "系统原生协议栈（低开销）"
-                                "gvisor" -> "用户态 gVisor 协议栈（兼容性好）"
-                                "mixed" -> "混合协议栈（TCP system + UDP gVisor）"
-                                else -> "CMFA 默认兼容栈 (mips)"
-                            },
-                            showChevron = false,
-                            trailingContent = {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "已选",
-                                        tint = palette.accent,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            },
-                            onClick = if (editable) {
-                                {
-                                    tunStack = mode
-                                    serviceStore.tunStackMode = mode
-                                }
-                            } else {
-                                null
+                        SettingsSwitchRow(
+                            title = "绕过私有网络",
+                            subtitle = "局域网与内网地址不经过 VPN 隧道",
+                            checked = bypassPrivate,
+                            onCheckedChange = {
+                                bypassPrivate = it
+                                serviceStore.bypassPrivateNetwork = it
+                                onSavedMessage("已更新路由设置，下次连接生效")
                             },
                         )
-                        if (idx < stacks.lastIndex) ClashRowDivider(startIndent = 16.dp)
+                        ClashRowDivider(startIndent = 16.dp)
+                        SettingsSwitchRow(
+                            title = "DNS 劫持",
+                            subtitle = "自动接管 VPN 内的 DNS 请求并交由内核解析",
+                            checked = dnsHijacking,
+                            onCheckedChange = {
+                                dnsHijacking = it
+                                serviceStore.dnsHijacking = it
+                                onSavedMessage("已更新 DNS 劫持设置")
+                            },
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        SettingsSwitchRow(
+                            title = "附加 HTTP 系统代理",
+                            subtitle = "为兼容应用提供本机代理信息（Android 10+）",
+                            checked = systemProxy,
+                            onCheckedChange = {
+                                systemProxy = it
+                                serviceStore.systemProxy = it
+                            },
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        SettingsSwitchRow(
+                            title = "允许应用绕过 VPN",
+                            subtitle = "允许声明绕过权限的本机应用直连网络",
+                            checked = allowBypass,
+                            onCheckedChange = {
+                                allowBypass = it
+                                serviceStore.allowBypass = it
+                            },
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        SettingsSwitchRow(
+                            title = "允许 IPv6",
+                            subtitle = "为虚拟网卡分配 IPv6 地址与路由",
+                            checked = allowIpv6,
+                            onCheckedChange = {
+                                allowIpv6 = it
+                                serviceStore.allowIpv6 = it
+                            },
+                        )
                     }
-                }
-            }
 
-            item {
-                ClashGroupedSection(title = "应用分流") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.SwapHoriz,
-                        iconColor = ClashColors.BadgeGreen,
-                        title = "按应用分流（访问控制）",
-                        subtitle = "设置全部允许 / 仅允许所选 / 不允许所选应用",
-                        onClick = onOpenAccessControl,
-                    )
+                    ClashGroupedSection(
+                        title = "TUN 协议栈",
+                        footer = "推荐优先使用 system 或 gvisor；遇网络兼容问题可切换 mixed。",
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            ClashSegmentedControl(
+                                options = listOf("gVisor", "System", "Mixed"),
+                                selectedIndex = stacks.indexOf(tunStack.lowercase()).coerceAtLeast(0),
+                                onSelect = { idx ->
+                                    tunStack = stacks[idx]
+                                    serviceStore.tunStackMode = tunStack
+                                    onSavedMessage("已切换 TUN 协议栈为 $tunStack")
+                                },
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
                 }
             }
-        }
         }
     }
 }
@@ -272,336 +200,347 @@ fun VpnSettingsScreen(
 fun ClientSettingsScreen(
     state: ClashUiState,
     uiStore: UiStore,
-    serviceStore: ServiceStore,
     onBack: () -> Unit,
-    onSetSpeedUnit: (SpeedUnit) -> Unit,
-    onHideFromRecentsChanged: (Boolean) -> Unit,
+    onSelectSpeedUnit: (SpeedUnit) -> Unit,
+    onCloseConnectionsOnSwitchChange: (Boolean) -> Unit,
+    onSaveDelayTestUrl: (String) -> Unit,
+    onHideFromRecentsChanged: (Boolean) -> Unit = {},
     onFeedback: (String) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
     val context = LocalContext.current
-    val restartComponent = remember { ComponentName(context, RestartReceiver::class.java) }
 
-    var autoRestart by remember {
-        mutableStateOf(
-            context.packageManager.getComponentEnabledSetting(restartComponent) ==
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        )
-    }
-    var dynamicNotification by remember { mutableStateOf(serviceStore.dynamicNotification) }
-    var hideFromRecents by remember { mutableStateOf(uiStore.hideFromRecents) }
     var hideAppIcon by remember { mutableStateOf(uiStore.hideAppIcon) }
-
-    val notificationGranted = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
-    }
-    val ignoringBatteryOpt = remember {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        pm.isIgnoringBatteryOptimizations(context.packageName)
-    }
+    var hideFromRecents by remember { mutableStateOf(uiStore.hideFromRecents) }
+    var delayUrlDraft by remember(state.delayTestUrl) { mutableStateOf(state.delayTestUrl) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas),
+            .background(palette.canvas)
+            .imePadding(),
     ) {
-        ClashTopBar(title = "客户端设置", onBack = onBack)
+        ClashTopBar(
+            title = "客户端设置",
+            onBack = onBack,
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
+        )
 
-        ClashAdaptiveContainer(
-            maxWidth = layout.listMaxWidth,
-            modifier = Modifier.weight(1f),
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(
-                    horizontal = layout.horizontalPadding,
-                    vertical = 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
-            ) {
-            item {
-                ClashGroupedSection(title = "运行与后台保活") {
-                    ToggleRow(
-                        title = "开机 / 更新后自动恢复",
-                        subtitle = "若重启前 VPN 处于开启状态则自动恢复服务",
-                        checked = autoRestart,
-                        onCheckedChange = { enabled ->
-                            autoRestart = enabled
-                            context.packageManager.setComponentEnabledSetting(
-                                restartComponent,
-                                if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                                PackageManager.DONT_KILL_APP,
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                ) {
+                    ClashGroupedSection(
+                        footer = "切换节点或出站模式时立即断开旧连接，避免长连接继续沿用原线路。",
+                    ) {
+                        SettingsSwitchRow(
+                            title = "切换节点或模式时关闭连接",
+                            checked = state.closeConnectionsOnSwitch,
+                            onCheckedChange = onCloseConnectionsOnSwitchChange,
+                        )
+                    }
+
+                    ClashGroupedSection(title = "流量统计") {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "速率单位",
+                                color = palette.textPrimary,
+                                fontSize = 16.sp,
                             )
-                        },
-                    )
-                    ClashRowDivider(startIndent = 16.dp)
-                    ToggleRow(
-                        title = "通知栏实时网速通知",
-                        subtitle = "开启后在通知栏每秒刷新上下行速度，关闭更省电",
-                        checked = dynamicNotification,
-                        onCheckedChange = {
-                            dynamicNotification = it
-                            serviceStore.dynamicNotification = it
-                        },
-                    )
-                    ClashRowDivider(startIndent = 16.dp)
-                    ToggleRow(
-                        title = "从最近任务卡片隐藏",
-                        subtitle = "返回桌面后自动不留卡片，避免误划杀进程（日常配合磁贴启停）",
-                        checked = hideFromRecents,
-                        onCheckedChange = {
-                            hideFromRecents = it
-                            uiStore.hideFromRecents = it
-                            onHideFromRecentsChanged(it)
-                        },
-                    )
-                    ClashRowDivider(startIndent = 16.dp)
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Notifications,
-                        iconColor = if (notificationGranted) ClashColors.BadgeGreen else ClashColors.BadgeOrange,
-                        title = "通知权限状态",
-                        subtitle = if (notificationGranted) "已允许 · 状态栏保留 VPN 运行图标" else "未开启 · 点击前往系统应用通知设置",
-                        trailingText = if (notificationGranted) "已开启" else "去开启",
-                        onClick = {
-                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            }
-                            runCatching { context.startActivity(intent) }
-                        },
-                    )
-                    ClashRowDivider()
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.BatteryChargingFull,
-                        iconColor = if (ignoringBatteryOpt) ClashColors.BadgeGreen else ClashColors.BadgeOrange,
-                        title = "省电策略自检（红米 / HyperOS 建议无限制）",
-                        subtitle = if (ignoringBatteryOpt) "已放行电池优化" else "建议在应用管理中将省电策略设为「无限制」",
-                        trailingText = if (ignoringBatteryOpt) "已放行" else "查看",
-                        onClick = {
-                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                data = Uri.fromParts("package", context.packageName, null)
-                            }
-                            runCatching { context.startActivity(intent) }
-                        },
-                    )
-                }
-            }
-
-            item {
-                ClashGroupedSection(title = "隐私与快捷") {
-                    ToggleRow(
-                        title = "隐藏桌面应用图标",
-                        subtitle = "隐藏后可在系统拨号盘输入 *#*#252745444#*#* 重新打开 ClashLight",
-                        checked = hideAppIcon,
-                        onCheckedChange = { hidden ->
-                            hideAppIcon = hidden
-                            uiStore.hideAppIcon = hidden
-                            context.packageManager.setComponentEnabledSetting(
-                                context.mainActivityAlias,
-                                if (hidden) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                                else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                                PackageManager.DONT_KILL_APP,
+                            val units = SpeedUnit.entries
+                            ClashSegmentedControl(
+                                options = units.map { it.label },
+                                selectedIndex = units.indexOf(state.speedUnit).coerceAtLeast(0),
+                                onSelect = { idx -> onSelectSpeedUnit(units[idx]) },
                             )
-                            if (hidden) {
-                                onFeedback("已隐藏图标，拨号 *#*#252745444#*#* 可唤起")
-                            }
-                        },
-                    )
-                }
-            }
+                        }
+                    }
 
-            item {
-                ClashGroupedSection(title = "流量速度单位") {
-                    SpeedUnit.entries.forEachIndexed { idx, unit ->
-                        val selected = state.speedUnit == unit
-                        ClashGroupedRow(
-                            icon = Icons.Rounded.Speed,
-                            iconColor = ClashColors.BadgeBlue,
-                            title = unit.label,
-                            showChevron = false,
-                            trailingContent = {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "已选",
-                                        tint = palette.accent,
-                                        modifier = Modifier.size(20.dp),
+                    ClashGroupedSection(
+                        title = "延迟测试地址",
+                        footer = "用于单节点延迟测试（URLTest），默认使用 Google 204 接口。",
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = delayUrlDraft,
+                                onValueChange = { delayUrlDraft = it },
+                                singleLine = true,
+                                textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Button(
+                                onClick = {
+                                    onSaveDelayTestUrl(delayUrlDraft)
+                                    onFeedback("已更新延迟测试地址")
+                                },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("保存测速地址", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    ClashGroupedSection(
+                        title = "桌面与隐私",
+                        footer = "隐藏桌面图标后，可在系统拨号盘输入 *#*#252745444#*#* 重新打开 Clash Light。",
+                    ) {
+                        SettingsSwitchRow(
+                            title = "从最近任务列表中隐藏",
+                            subtitle = "划卡或切换任务时不显示应用卡片（VPN 仍正常保活）",
+                            checked = hideFromRecents,
+                            onCheckedChange = { hidden ->
+                                hideFromRecents = hidden
+                                uiStore.hideFromRecents = hidden
+                                onHideFromRecentsChanged(hidden)
+                            },
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        SettingsSwitchRow(
+                            title = "隐藏应用桌面图标",
+                            subtitle = "仅保留快捷开关磁贴与拨号盘入口",
+                            checked = hideAppIcon,
+                            onCheckedChange = { hidden ->
+                                hideAppIcon = hidden
+                                uiStore.hideAppIcon = hidden
+                                runCatching {
+                                    context.packageManager.setComponentEnabledSetting(
+                                        ComponentName(context, "com.github.kr328.clash.MainActivityAlias"),
+                                        if (hidden) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                                        else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                                        PackageManager.DONT_KILL_APP,
                                     )
                                 }
+                                onFeedback(if (hidden) "已隐藏桌面图标" else "已恢复桌面图标")
                             },
-                            onClick = { onSetSpeedUnit(unit) },
                         )
-                        if (idx < SpeedUnit.entries.lastIndex) ClashRowDivider()
                     }
+
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
                 }
             }
-        }
         }
     }
 }
 
+/**
+ * Matches iOS AppSettingsViews.swift (Appearance):
+ * - Theme Mode: System / Light / Dark
+ * - Pure Black in Dark Mode toggle
+ * - 7 Accent Colors with live preview
+ */
 @Composable
 fun AppearanceScreen(
     state: ClashUiState,
     onBack: () -> Unit,
+    onSelectThemeMode: (ClashThemeMode) -> Unit,
+    onPureBlackDarkChange: (Boolean) -> Unit,
     onSelectAccent: (ClashAccent) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
+    val themeModes = ClashThemeMode.entries
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.canvas),
     ) {
-        ClashTopBar(title = "外观", onBack = onBack)
+        ClashTopBar(
+            title = "外观",
+            onBack = onBack,
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
+        )
 
-        ClashAdaptiveContainer(
-            maxWidth = layout.listMaxWidth,
-            modifier = Modifier.weight(1f),
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(
-                    horizontal = layout.horizontalPadding,
-                    vertical = 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
-            ) {
-            item {
-                ClashGroupedSection(title = "强调色") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                ) {
+                    ClashGroupedSection(
+                        title = "主题",
+                        footer = "「深色模式下使用纯黑」适合 OLED 屏幕，将背景画布切换为纯黑色。",
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            ClashAccent.entries.forEach { accent ->
-                                val selected = state.accent == accent
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(accent.color)
-                                        .clickable { onSelectAccent(accent) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = accent.label,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
+                            Text(
+                                text = "外观模式",
+                                color = palette.textPrimary,
+                                fontSize = 16.sp,
+                            )
+                            ClashSegmentedControl(
+                                options = themeModes.map { it.label },
+                                selectedIndex = themeModes.indexOf(state.themeMode).coerceAtLeast(0),
+                                onSelect = { idx -> onSelectThemeMode(themeModes[idx]) },
+                            )
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = "当前强调色：${state.accent.label}",
-                            color = palette.textSecondary,
-                            fontSize = 13.sp,
+                        ClashRowDivider(startIndent = 16.dp)
+                        SettingsSwitchRow(
+                            title = "深色模式下使用纯黑",
+                            checked = state.pureBlackDark,
+                            onCheckedChange = onPureBlackDarkChange,
                         )
                     }
-                }
-            }
 
-            item {
-                ClashGroupedSection(title = "主题与深色模式") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Contrast,
-                        iconColor = ClashColors.BadgeIndigo,
-                        title = "浅色外观",
-                        subtitle = "阶段 1 默认浅灰画布 + 白色大圆角卡片；深色模式与纯黑外观将在阶段 3 完整接入",
-                        trailingText = "阶段 3",
-                        showChevron = false,
-                    )
+                    ClashGroupedSection(title = "强调色") {
+                        ClashAccent.entries.forEachIndexed { idx, accent ->
+                            val selected = accent == state.accent
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectAccent(accent) }
+                                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(accent.color),
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = accent.label,
+                                    color = palette.textPrimary,
+                                    fontSize = 16.5.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "已选中",
+                                        tint = accent.color,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                            if (idx < ClashAccent.entries.lastIndex) {
+                                ClashRowDivider(startIndent = 44.dp)
+                            }
+                        }
+                    }
+
+                    ClashGroupedSection {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "文字大小自动跟随系统字体缩放设置。",
+                                color = palette.textSecondary,
+                                fontSize = 13.5.sp,
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
                 }
             }
-        }
         }
     }
 }
 
+/**
+ * Pure Compose iOS-style Geo Databases screen with direct SAF import (replaces legacy XML jump, zero dev text!).
+ */
 @Composable
 fun GeoResourcesScreen(
     state: ClashUiState,
     onBack: () -> Unit,
-    onOpenLegacyGeoImport: () -> Unit,
     onRefresh: () -> Unit,
+    onImportGeoFile: (fileName: String, uri: android.net.Uri) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
-    LaunchedEffect(Unit) { onRefresh() }
+    val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+    var pendingFileName by remember { mutableStateOf<String?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val targetName = pendingFileName
+        pendingFileName = null
+        if (uri != null && targetName != null) {
+            onImportGeoFile(targetName, uri)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        onRefresh()
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.canvas),
     ) {
-        ClashTopBar(title = "Geo 资源", onBack = onBack)
+        ClashTopBar(
+            title = "Geo 数据库",
+            onBack = onBack,
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
+        )
 
-        ClashAdaptiveContainer(
-            maxWidth = layout.listMaxWidth,
-            modifier = Modifier.weight(1f),
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(
-                    horizontal = layout.horizontalPadding,
-                    vertical = 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
-            ) {
-            item {
-                ClashGroupedSection(title = "本地已安装数据库") {
-                    state.geoFiles.forEachIndexed { idx, geo ->
-                        val detail = if (geo.exists) {
-                            val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-                                .format(Date(geo.lastModified))
-                            "${geo.fileName} · ${TrafficFormat.formatBytes(geo.sizeBytes)} · $date"
-                        } else {
-                            "${geo.fileName} · 未安装（${geo.description}）"
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                ) {
+                    ClashGroupedSection(
+                        title = "已安装数据库",
+                        footer = "点按任意条目可从本地文件直接导入并替换对应 Geo 数据库文件，下次连接生效。",
+                    ) {
+                        state.geoFiles.forEachIndexed { idx, file ->
+                            val statusSub = if (file.exists) {
+                                "${TrafficFormat.formatBytes(file.sizeBytes)} · 更新于 ${dateFormat.format(Date(file.lastModified))}"
+                            } else {
+                                "尚未安装 · 点按选择本地 ${file.fileName} 导入"
+                            }
+                            ClashGroupedRow(
+                                icon = Icons.Rounded.Public,
+                                iconColor = if (file.exists) ClashColors.BadgeGreen else palette.textTertiary,
+                                title = file.title,
+                                subtitle = statusSub,
+                                trailingText = if (file.exists) "替换" else "导入",
+                                trailingColor = palette.accent,
+                                onClick = {
+                                    pendingFileName = file.fileName
+                                    filePicker.launch(arrayOf("*/*"))
+                                },
+                            )
+                            if (idx < state.geoFiles.lastIndex) {
+                                ClashRowDivider()
+                            }
                         }
-                        ClashGroupedRow(
-                            icon = Icons.Rounded.Public,
-                            iconColor = if (geo.exists) ClashColors.BadgeGreen else ClashColors.BadgeIndigo,
-                            title = geo.title,
-                            subtitle = detail,
-                            showChevron = false,
-                        )
-                        if (idx < state.geoFiles.lastIndex) ClashRowDivider()
                     }
-                }
-            }
 
-            item {
-                ClashGroupedSection(title = "导入与管理") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Settings,
-                        iconColor = ClashColors.BadgeBlue,
-                        title = "从本地导入 GeoIP / GeoSite / Country / ASN",
-                        subtitle = "打开兼容导入界面（阶段 3 将升级为原生在线一键同步）",
-                        onClick = onOpenLegacyGeoImport,
-                    )
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
                 }
             }
-        }
         }
     }
 }
@@ -613,114 +552,105 @@ fun StorageScreen(
     onRefresh: () -> Unit,
     onClearLogs: () -> Unit,
     onClearPending: () -> Unit,
-    onOpenProfiles: () -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
     val stats = state.storageStats
-    LaunchedEffect(Unit) { onRefresh() }
+
+    LaunchedEffect(Unit) {
+        onRefresh()
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.canvas),
     ) {
-        ClashTopBar(title = "存储空间", onBack = onBack)
+        ClashTopBar(
+            title = "存储空间",
+            onBack = onBack,
+            centeredTitle = true,
+            maxContentWidth = layout.detailMaxWidth,
+        )
 
-        ClashAdaptiveContainer(
-            maxWidth = layout.listMaxWidth,
-            modifier = Modifier.weight(1f),
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(
-                    horizontal = layout.horizontalPadding,
-                    vertical = 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
-            ) {
-            item {
-                ClashGroupedSection(title = "占用明细（总计 ${TrafficFormat.formatBytes(stats.totalBytes)}）") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Storage,
-                        iconColor = ClashColors.BadgeBlue,
-                        title = "已导入配置 (imported)",
-                        trailingText = TrafficFormat.formatBytes(stats.importedBytes),
-                        showChevron = false,
-                    )
-                    ClashRowDivider()
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Public,
-                        iconColor = ClashColors.BadgeGreen,
-                        title = "Geo 数据库与核心目录 (clash)",
-                        trailingText = TrafficFormat.formatBytes(stats.geoBytes),
-                        showChevron = false,
-                    )
-                    ClashRowDivider()
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Description,
-                        iconColor = ClashColors.BadgeOrange,
-                        title = "历史日志缓存 (logs)",
-                        trailingText = TrafficFormat.formatBytes(stats.logsBytes),
-                        showChevron = false,
-                    )
-                    ClashRowDivider()
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.CleaningServices,
-                        iconColor = ClashColors.BadgePurple,
-                        title = "未提交临时缓存 (pending)",
-                        trailingText = TrafficFormat.formatBytes(stats.pendingBytes),
-                        showChevron = false,
-                    )
-                    ClashRowDivider()
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Shield,
-                        iconColor = ClashColors.BadgeIndigo,
-                        title = "本地数据库 (databases)",
-                        trailingText = TrafficFormat.formatBytes(stats.dbBytes),
-                        showChevron = false,
-                    )
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                ) {
+                    ClashGroupedSection(title = "本机占用") {
+                        ClashGroupedRow(
+                            title = "总占用空间",
+                            trailingText = TrafficFormat.formatBytes(stats.totalBytes),
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "已导入配置与订阅",
+                            trailingText = TrafficFormat.formatBytes(stats.importedBytes),
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "Geo 与核心缓存",
+                            trailingText = TrafficFormat.formatBytes(stats.geoBytes),
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "本地数据库",
+                            trailingText = TrafficFormat.formatBytes(stats.dbBytes),
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "历史日志缓存",
+                            trailingText = TrafficFormat.formatBytes(stats.logsBytes),
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "临时待提交目录",
+                            trailingText = TrafficFormat.formatBytes(stats.pendingBytes),
+                            showChevron = false,
+                        )
+                    }
+
+                    ClashGroupedSection(title = "清理") {
+                        ClashGroupedRow(
+                            icon = Icons.Rounded.DeleteOutline,
+                            iconColor = ClashColors.BadgeOrange,
+                            title = "清理历史日志缓存",
+                            subtitle = "释放 ${TrafficFormat.formatBytes(stats.logsBytes)}",
+                            showChevron = false,
+                            onClick = onClearLogs,
+                        )
+                        ClashRowDivider()
+                        ClashGroupedRow(
+                            icon = Icons.Rounded.DeleteOutline,
+                            iconColor = ClashColors.BadgeBlue,
+                            title = "清理未提交临时文件",
+                            subtitle = "释放 ${TrafficFormat.formatBytes(stats.pendingBytes)}",
+                            showChevron = false,
+                            onClick = onClearPending,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
                 }
             }
-
-            item {
-                ClashGroupedSection(title = "安全清理") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.CleaningServices,
-                        iconColor = ClashColors.BadgeOrange,
-                        title = "清理历史日志缓存",
-                        subtitle = "释放 cacheDir/logs 下的历史日志文件",
-                        onClick = onClearLogs,
-                    )
-                    ClashRowDivider()
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.CleaningServices,
-                        iconColor = ClashColors.BadgePurple,
-                        title = "清理未提交配置缓存",
-                        subtitle = "释放 filesDir/pending 下的临时文件",
-                        onClick = onClearPending,
-                    )
-                }
-            }
-
-            item {
-                ClashGroupedSection(title = "备份与恢复") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Description,
-                        iconColor = ClashColors.BadgeBlue,
-                        title = "配置文件导入 / 导出",
-                        subtitle = "已启用 Android 系统自动备份（full_backup_content.xml）；点击进入订阅管理可逐份浏览导出配置",
-                        onClick = onOpenProfiles,
-                    )
-                }
-            }
-        }
         }
     }
 }
 
+/**
+ * Matches iOS ClashAboutView.swift:
+ * - 64x64 ProjectClash cat icon + "Clash Light" + version + core version
+ * - Explicit GPL-3.0 ProjectClash / Clash-Client icon & UI attribution
+ */
 @Composable
 fun AboutScreen(
     state: ClashUiState,
@@ -728,144 +658,134 @@ fun AboutScreen(
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
-    val context = LocalContext.current
-    val appVersion = remember {
-        runCatching {
-            val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            "${info.versionName} (${info.longVersionCode})"
-        }.getOrDefault("2.11.39")
-    }
-
-    fun openUrl(url: String) {
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }
-    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.canvas),
     ) {
-        ClashTopBar(title = "关于 ClashLight", onBack = onBack)
+        ClashTopBar(
+            title = "关于 Clash Light",
+            onBack = onBack,
+            centeredTitle = onBack != null,
+            maxContentWidth = layout.detailMaxWidth,
+        )
 
-        ClashAdaptiveContainer(
-            maxWidth = layout.listMaxWidth,
-            modifier = Modifier.weight(1f),
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(
-                    horizontal = layout.horizontalPadding,
-                    vertical = 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing),
-            ) {
-            item {
-                ClashCard(cornerRadius = 24.dp) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        ClashIconBadge(
-                            icon = Icons.Rounded.Shield,
-                            backgroundColor = palette.accent,
-                            size = 64.dp,
-                            iconSize = 36.dp,
+        IosBounceColumn(modifier = Modifier.weight(1f)) {
+            ClashAdaptiveContainer(maxWidth = layout.detailMaxWidth) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
+                ) {
+                    // Header card (ClashAboutView.swift:248-358: 64x64 icon + title2 SemiBold)
+                    ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            ClashCatCircleIcon(tint = palette.accent, size = 64.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Clash Light",
+                                    color = palette.textPrimary,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "基于 ClashMeta / mihomo 内核构建",
+                                    color = palette.textSecondary,
+                                    fontSize = 14.sp,
+                                )
+                                Text(
+                                    text = "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                    color = palette.textSecondary,
+                                    fontSize = 13.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+                    }
+
+                    ClashGroupedSection(title = "组件") {
+                        ClashGroupedRow(
+                            title = "mihomo 内核",
+                            subtitle = "完整保留 ClashMeta 规则、策略组与协议能力",
+                            trailingText = state.coreVersion,
+                            showChevron = false,
                         )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "ClashLight",
-                            color = palette.textPrimary,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "版本 $appVersion · 内核 ${state.coreVersion}",
-                            color = palette.textSecondary,
-                            fontSize = 13.sp,
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "包名：${context.packageName}",
-                            color = palette.textSecondary,
-                            fontSize = 12.sp,
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "应用包名",
+                            trailingText = BuildConfig.APPLICATION_ID,
+                            showChevron = false,
                         )
                     }
-                }
-            }
 
-            item {
-                ClashGroupedSection(title = "帮助与文档") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Description,
-                        iconColor = ClashColors.BadgeBlue,
-                        title = "Mihomo / Clash Meta 文档",
-                        subtitle = "wiki.metacubex.one",
-                        onClick = { openUrl("https://wiki.metacubex.one/") },
-                    )
-                    ClashRowDivider()
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Code,
-                        iconColor = ClashColors.BadgeIndigo,
-                        title = "ClashMetaForAndroid 上游仓库",
-                        subtitle = "github.com/MetaCubeX/ClashMetaForAndroid",
-                        onClick = { openUrl("https://github.com/MetaCubeX/ClashMetaForAndroid") },
-                    )
-                    ClashRowDivider()
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Code,
-                        iconColor = ClashColors.BadgeGreen,
-                        title = "mihomo 内核源码",
-                        subtitle = "github.com/MetaCubeX/mihomo",
-                        onClick = { openUrl("https://github.com/MetaCubeX/mihomo") },
-                    )
-                }
-            }
+                    ClashGroupedSection(
+                        title = "致谢与许可",
+                        footer = "本软件依据 GNU General Public License v3.0 (GPL-3.0) 开源发布。",
+                    ) {
+                        ClashGroupedRow(
+                            title = "ProjectClash / Clash-Client",
+                            subtitle = "品牌猫咪图标资产与界面交互设计参考（GPL-3.0）",
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "ClashMetaForAndroid",
+                            subtitle = "Android VPN 服务、核心桥接与配置数据库基础（GPL-3.0）",
+                            showChevron = false,
+                        )
+                        ClashRowDivider(startIndent = 16.dp)
+                        ClashGroupedRow(
+                            title = "MetaCubeX / mihomo",
+                            subtitle = "高性能规则代理核心引擎（GPL-3.0）",
+                            showChevron = false,
+                        )
+                    }
 
-            item {
-                ClashGroupedSection(title = "开源许可与致谢") {
-                    ClashGroupedRow(
-                        icon = Icons.Rounded.Info,
-                        iconColor = ClashColors.BadgePurple,
-                        title = "GPL-3.0 开源协议",
-                        subtitle = "基于 MetaCubeX/ClashMetaForAndroid 与 mihomo 内核构建，UI 设计语言参考 ProjectClash/Clash-Client。",
-                        showChevron = false,
-                    )
+                    Spacer(modifier = Modifier.height(layout.bottomBarClearance))
                 }
             }
-        }
         }
     }
 }
 
 @Composable
-private fun ToggleRow(
+private fun SettingsSwitchRow(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
-    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    ClashGroupedRow(
-        title = title,
-        subtitle = subtitle,
-        showChevron = false,
-        trailingContent = {
-            Switch(
-                checked = checked,
-                enabled = enabled,
-                onCheckedChange = onCheckedChange,
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = ClashColors.StatusGreen,
-                    checkedThumbColor = Color.White,
-                ),
-            )
-        },
-    )
+    val palette = LocalClashPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, color = palette.textPrimary, fontSize = 16.5.sp)
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(text = subtitle, color = palette.textSecondary, fontSize = 12.5.sp, lineHeight = 17.sp)
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = palette.accent,
+                checkedThumbColor = Color.White,
+            ),
+        )
+    }
 }

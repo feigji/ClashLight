@@ -180,6 +180,24 @@ object Clash {
         }
     }
 
+    fun queryRulesJson(): String = Bridge.nativeQueryRules()
+
+    fun queryConnectionsJson(): String = Bridge.nativeQueryConnections()
+
+    fun closeConnection(id: String): Boolean = Bridge.nativeCloseConnection(id)
+
+    fun closeAllConnections() = Bridge.nativeCloseAllConnections()
+
+    fun queryRuntimeStatsJson(): String = Bridge.nativeQueryRuntimeStats()
+
+    fun urlTestProxy(name: String, url: String, timeoutMs: Int): Int =
+        Bridge.nativeUrlTestProxy(name, url, timeoutMs)
+
+    fun queryDnsJson(host: String, recordType: String): String =
+        Bridge.nativeQueryDns(host, recordType)
+
+    fun flushDnsCache() = Bridge.nativeFlushDnsCache()
+
     fun updateProvider(type: Provider.Type, name: String): CompletableDeferred<Unit> {
         return CompletableDeferred<Unit>().apply {
             Bridge.nativeUpdateProvider(this, type.toString(), name)

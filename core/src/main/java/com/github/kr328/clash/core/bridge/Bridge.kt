@@ -49,6 +49,14 @@ object Bridge {
     external fun nativeQueryConfiguration(): String
     external fun nativeSubscribeLogcat(callback: LogcatInterface)
     external fun nativeCoreVersion(): String
+    external fun nativeQueryRules(): String
+    external fun nativeQueryConnections(): String
+    external fun nativeCloseConnection(id: String): Boolean
+    external fun nativeCloseAllConnections()
+    external fun nativeQueryRuntimeStats(): String
+    external fun nativeUrlTestProxy(name: String, url: String, timeoutMs: Int): Int
+    external fun nativeQueryDns(host: String, recordType: String): String
+    external fun nativeFlushDnsCache()
 
     external fun nativeSetAgeSecretKey(key: String?)
     external fun nativeGenX25519KeyPair(): String?
