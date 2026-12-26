@@ -96,7 +96,8 @@ fun VpnSettingsScreen(
     var allowIpv6 by remember { mutableStateOf(serviceStore.allowIpv6) }
     var tunStack by remember { mutableStateOf(serviceStore.tunStackMode) }
 
-    val stacks = listOf("gvisor", "system", "mixed")
+    val stacks = listOf("mips", "gvisor", "system", "mixed")
+    val stackOptions = listOf("MIPS", "gVisor", "System", "Mixed")
 
     Column(
         modifier = Modifier
@@ -166,7 +167,7 @@ fun VpnSettingsScreen(
                         ClashRowDivider(startIndent = 16.dp)
                         IosToggleRow(
                             title = "允许 IPv6",
-                            subtitle = "默认开启，为虚拟网卡分配 IPv6 地址与路由",
+                            subtitle = "为虚拟网卡分配 IPv6 地址与路由",
                             checked = allowIpv6,
                             onCheckedChange = {
                                 allowIpv6 = it
@@ -178,16 +179,16 @@ fun VpnSettingsScreen(
 
                     ClashGroupedSection(
                         title = "TUN 协议栈",
-                        footer = "推荐优先使用 system 或 gvisor；遇网络兼容问题可切换 mixed。",
+                        footer = "默认推荐 MIPS；如遇网络兼容问题，可尝试切换 gVisor、System 或 Mixed（下次连接生效）。",
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             ClashSegmentedControl(
-                                options = listOf("gVisor", "System", "Mixed"),
-                                selectedIndex = stacks.indexOf(tunStack.lowercase()).let { if (it >= 0) it else 1 },
+                                options = stackOptions,
+                                selectedIndex = stacks.indexOf(tunStack.lowercase()).let { if (it >= 0) it else 0 },
                                 onSelect = { idx ->
                                     tunStack = stacks[idx]
                                     serviceStore.tunStackMode = tunStack
-                                    onSavedMessage("已切换 TUN 协议栈为 $tunStack")
+                                    onSavedMessage("已切换 TUN 协议栈为 ${stackOptions[idx]}，下次连接生效")
                                 },
                             )
                         }
