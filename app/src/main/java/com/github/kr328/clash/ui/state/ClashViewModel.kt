@@ -2535,15 +2535,151 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                 withClash { patchOverride(Clash.OverrideSlot.Persist, sanitizedOverride) }
                 refreshPersistOverride()
                 refreshLanShare(force = true)
-                if (clearedUnsafeController) {
-                    showFeedback(BACKUP_CLEARED_UNSAFE_CONTROLLER_FEEDBACK)
-                } else {
-                    showFeedback("已恢复备份设置与覆写")
+                val restore = restoreBackupProfiles(payload.profileUrls)
+                if (restore.succeeded > 0) {
+                    refreshProfiles(force = true)
+                    refreshRulesForActiveProfile(force = true)
                 }
+                val summary = buildString {
+                    append("已恢复备份设置与覆写")
+                    if (payload.profileUrls.isNotEmpty()) {
+                        append("；订阅重建成功 ${restore.succeeded} 个")
+                        append("、跳过 ${restore.skipped} 个（已存在）")
+                        append("、失败 ${restore.failedNames.size} 个")
+                        if (restore.failedNames.isNotEmpty()) {
+                            append("：")
+                            append(restore.failedNames.joinToString("、") { "「$it」" })
+                        }
+                    }
+                    if (clearedUnsafeController) {
+                        append("；原外部控制非回环监听地址未设访问密钥 (Secret)，已清空该监听地址")
+                    }
+                }
+                showFeedback(summary, isError = restore.failedNames.isNotEmpty())
             }.onFailure {
-                showFeedback("导入备份失败：${it.message}", isError = true)
+                if (it is CancellationException) throw it
+                _state.update { state -> state.copy(profileCommitStatus = null) }
+                showFeedback("导入备份失败：${sanitizeBackupError(it.message)}", isError = true)
             }
         }
+    }
+
+    private data class BackupProfileRestoreResult(
+        val succeeded: Int,
+        val skipped: Int,
+        val failedNames: List<String>,
+    )
+
+    /**
+     * Rebuilds URL subscriptions recorded in a backup, one by one. Existing
+     * subscriptions with the same link (and duplicates inside the backup)
+     * are skipped; a failure on one entry is reported by name only and does
+     * not stop the remaining entries. Subscription links are never logged
+     * or shown. Naming reuses the existing profile-title logic: entries
+     * without a real backed-up name are marked auto-named so commit applies
+     * the server-provided title, while a real backed-up name is kept.
+     */
+    private suspend fun restoreBackupProfiles(
+        refs: List<BackupProfileRef>,
+    ): BackupProfileRestoreResult {
+        if (refs.isEmpty()) return BackupProfileRestoreResult(0, 0, emptyList())
+        val knownUrls = withProfile { queryAll() }
+            .filter { it.imported && it.type == Profile.Type.Url }
+            .mapTo(HashSet()) { it.source.trim() }
+        val hadActiveProfile = runCatching { withProfile { queryActive() } }
+            .getOrNull() != null
+        var succeeded = 0
+        var skipped = 0
+        val failedNames = mutableListOf<String>()
+        var firstRestored: Profile? = null
+        refs.forEachIndexed { index, ref ->
+            val cleanUrl = ref.url.trim()
+            val backupName = ref.name.trim()
+            val displayName = backupName.ifBlank { "订阅 ${index + 1}" }
+            val scheme = runCatching { Uri.parse(cleanUrl).scheme?.lowercase() }
+                .getOrNull()
+            if (cleanUrl.isBlank() || (scheme != "http" && scheme != "https")) {
+                failedNames += displayName
+                showFeedback("订阅「$displayName」链接无效，已跳过", isError = true)
+                return@forEachIndexed
+            }
+            if (!knownUrls.add(cleanUrl)) {
+                skipped++
+                return@forEachIndexed
+            }
+            val autoNamed = backupName.isBlank() ||
+                ProfileNamePolicy.isGeneratedFallbackName(backupName, cleanUrl)
+            val initialName = if (autoNamed) {
+                runCatching {
+                    Uri.parse(cleanUrl).host?.removePrefix("www.")
+                        ?.takeIf { it.isNotBlank() }
+                }.getOrNull() ?: "新订阅配置"
+            } else {
+                backupName
+            }
+            val intervalMs = if (ref.interval > 0L) {
+                ref.interval.coerceAtLeast(15L * 60_000L)
+            } else {
+                0L
+            }
+            _state.update {
+                it.copy(
+                    profileCommitStatus =
+                        "正在重建订阅 ${index + 1}/${refs.size}「$displayName」…",
+                )
+            }
+            var createdUuid: UUID? = null
+            try {
+                val committed = withProfile {
+                    val uuid = create(Profile.Type.Url, initialName, cleanUrl)
+                    createdUuid = uuid
+                    if (autoNamed) {
+                        ProfileNamePolicy.markAutoNamed(serviceStore, uuid)
+                    } else {
+                        ProfileNamePolicy.markUserNamed(serviceStore, uuid)
+                    }
+                    patch(uuid, initialName, cleanUrl, intervalMs, null)
+                    commit(uuid) { status ->
+                        _state.update {
+                            it.copy(profileCommitStatus = formatFetchStatus(status))
+                        }
+                    }
+                    queryByUUID(uuid)
+                }
+                if (committed == null || !committed.imported) {
+                    throw IllegalStateException("配置未完成导入")
+                }
+                succeeded++
+                if (firstRestored == null) firstRestored = committed
+                invalidateProfileNodeCountCache(committed.uuid)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                createdUuid?.let { id ->
+                    ProfileNamePolicy.clearPolicy(serviceStore, id)
+                    runCatching { withProfile { release(id) } }
+                }
+                failedNames += displayName
+                showFeedback(
+                    "订阅「$displayName」重建失败：${sanitizeBackupError(e.message)}",
+                    isError = true,
+                )
+            }
+        }
+        _state.update { it.copy(profileCommitStatus = null) }
+        if (!hadActiveProfile) {
+            firstRestored?.let { restored ->
+                runCatching { withProfile { setActive(restored) } }
+            }
+        }
+        return BackupProfileRestoreResult(succeeded, skipped, failedNames)
+    }
+
+    /** Strips anything link-shaped from an error before it is shown. */
+    private fun sanitizeBackupError(message: String?): String {
+        val cleaned = message.orEmpty()
+            .replace(Regex("(?i)[a-z][a-z0-9+.-]*://\\S+"), "[链接]")
+            .trim()
+        return cleaned.ifBlank { "请检查网络或配置格式" }
     }
 
     fun requestCoreGc() {
