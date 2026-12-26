@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import com.github.kr328.clash.common.compat.registerReceiverCompat
 import com.github.kr328.clash.common.constants.Intents
+import com.github.kr328.clash.common.constants.Permissions
 import com.github.kr328.clash.common.log.Log
 import java.util.*
 
@@ -56,17 +57,23 @@ class Broadcasts(private val context: Application) {
                     receivers.toList().forEach {
                         it.onProfileChanged()
                     }
-                Intents.ACTION_PROFILE_UPDATE_COMPLETED ->
+                Intents.ACTION_PROFILE_UPDATE_COMPLETED -> {
+                    val uuid = runCatching {
+                        intent.getStringExtra(Intents.EXTRA_UUID)?.let(UUID::fromString)
+                    }.getOrNull()
                     receivers.toList().forEach {
-                        it.onProfileUpdateCompleted(
-                            UUID.fromString(intent.getStringExtra(Intents.EXTRA_UUID)))
+                        it.onProfileUpdateCompleted(uuid)
                     }
-                Intents.ACTION_PROFILE_UPDATE_FAILED ->
+                }
+                Intents.ACTION_PROFILE_UPDATE_FAILED -> {
+                    val uuid = runCatching {
+                        intent.getStringExtra(Intents.EXTRA_UUID)?.let(UUID::fromString)
+                    }.getOrNull()
+                    val reason = intent.getStringExtra(Intents.EXTRA_FAIL_REASON)
                     receivers.toList().forEach {
-                        it.onProfileUpdateFailed(
-                            UUID.fromString(intent.getStringExtra(Intents.EXTRA_UUID)),
-                            intent.getStringExtra(Intents.EXTRA_FAIL_REASON))
+                        it.onProfileUpdateFailed(uuid, reason)
                     }
+                }
                 Intents.ACTION_PROFILE_LOADED -> {
                     receivers.toList().forEach {
                         it.onProfileLoaded()
@@ -89,15 +96,20 @@ class Broadcasts(private val context: Application) {
             return
 
         try {
-            context.registerReceiverCompat(broadcastReceiver, IntentFilter().apply {
-                addAction(Intents.ACTION_SERVICE_RECREATED)
-                addAction(Intents.ACTION_CLASH_STARTED)
-                addAction(Intents.ACTION_CLASH_STOPPED)
-                addAction(Intents.ACTION_PROFILE_CHANGED)
-                addAction(Intents.ACTION_PROFILE_UPDATE_COMPLETED)
-                addAction(Intents.ACTION_PROFILE_UPDATE_FAILED)
-                addAction(Intents.ACTION_PROFILE_LOADED)
-            })
+            context.registerReceiverCompat(
+                broadcastReceiver,
+                IntentFilter().apply {
+                    addAction(Intents.ACTION_SERVICE_RECREATED)
+                    addAction(Intents.ACTION_CLASH_STARTED)
+                    addAction(Intents.ACTION_CLASH_STOPPED)
+                    addAction(Intents.ACTION_PROFILE_CHANGED)
+                    addAction(Intents.ACTION_PROFILE_UPDATE_COMPLETED)
+                    addAction(Intents.ACTION_PROFILE_UPDATE_FAILED)
+                    addAction(Intents.ACTION_PROFILE_LOADED)
+                },
+                Permissions.RECEIVE_SELF_BROADCASTS,
+                null,
+            )
 
             registered = true
             clashRunning = StatusClient(context).runningStatus() != null

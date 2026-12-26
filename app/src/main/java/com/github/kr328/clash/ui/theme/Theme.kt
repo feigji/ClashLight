@@ -61,7 +61,6 @@ enum class ClashAccent(val label: String, val color: Color) {
 object ClashMetrics {
     val SpacingTight = 4.dp
     val SpacingCompact = 8.dp
-    val SpacingCardGap = 10.dp
     val SpacingRow = 12.dp
     val SpacingStandard = 16.dp
     val SpacingSection = 24.dp
@@ -70,7 +69,6 @@ object ClashMetrics {
     val RadiusIcon = 9.dp
     val RadiusHomeCard = 24.dp        // ClashTheme.Radius.liquidGlassCard
     val RadiusGroupedCard = 26.dp     // ClashTheme.Radius.card / groupedSection (iOS 26+)
-    val RadiusGroupIcon = 6.dp        // ClashTheme.Layout.proxyGroupIconCornerRadius
 
     val MinimumHitTarget = 44.dp      // ClashTheme.Control.minimumHitTarget
     val IconWellSize = 29.dp          // ClashTheme.Layout.destinationRowIconSize
@@ -132,7 +130,6 @@ object ClashColors {
     val BadgeBlue = Color(0xFF007AFF)
     val BadgeGreen = Color(0xFF34C759)
     val BadgePurple = Color(0xFFAF52DE)
-    val BadgePink = Color(0xFFFF2D55)
 
     // Exact iOS Activity protocol pill colors (ClashActivityBadgeStyle.swift:19-39)
     val TcpBgLight = Color(0xFFD6F4F1); val TcpFgLight = Color(0xFF00857A)

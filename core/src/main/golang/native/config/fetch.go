@@ -74,7 +74,7 @@ func fetch(url *U.URL, file string) (fetchHeader, error) {
 	case "content":
 		reader, err = openContent(url.String())
 	default:
-		err = fmt.Errorf("unsupported scheme %s of %s", url.Scheme, url)
+		err = fmt.Errorf("unsupported scheme %q", url.Scheme)
 	}
 
 	if err != nil {

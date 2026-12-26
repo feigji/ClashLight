@@ -56,8 +56,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -677,7 +679,7 @@ fun ActivityScreen(
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val liveLogs by liveLogsFlow.collectAsState()
+    val liveLogs by liveLogsFlow.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var connectionSort by rememberSaveable { mutableStateOf(ActivityConnectionSort.Recent) }
@@ -1850,14 +1852,16 @@ fun RuntimeStatusScreen(
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
-    val traffic by trafficState.collectAsState()
+    val traffic by trafficState.collectAsStateWithLifecycle()
     var uiPssKb by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         onRefresh()
-        val memInfo = Debug.MemoryInfo()
-        Debug.getMemoryInfo(memInfo)
-        uiPssKb = memInfo.totalPss
+        uiPssKb = withContext(Dispatchers.IO) {
+            val memInfo = Debug.MemoryInfo()
+            Debug.getMemoryInfo(memInfo)
+            memInfo.totalPss
+        }
     }
 
     val rt = state.runtimeStats

@@ -4,6 +4,6 @@
     <string name="application_crashed">應用程式崩潰</string>
     <string name="application_broken_tips">應用程式缺少必要的執行元件，這通常是由於下載了不完整的 Apk 而導致。</string>
     <string name="external_control_activity">External Control</string>
-    <string name="external_control_started">Clash.Meta service started</string>
-    <string name="external_control_stopped">Clash.Meta service stopped</string>
+    <string name="external_control_started">Clash Light service started</string>
+    <string name="external_control_stopped">Clash Light service stopped</string>
 </resources>

@@ -4,6 +4,6 @@
     <string name="application_crashed">应用崩溃</string>
     <string name="application_broken_tips">应用缺少必要的运行组件，这通常由于下载不完整的 apk 导致。</string>
     <string name="external_control_activity">外部控制</string>
-    <string name="external_control_started">Clash.Meta 服务已启动</string>
-    <string name="external_control_stopped">Clash.Meta 服务已停止</string>
+    <string name="external_control_started">Clash Light 服务已启动</string>
+    <string name="external_control_stopped">Clash Light 服务已停止</string>
 </resources>

@@ -63,12 +63,6 @@ object IosMotion {
         stiffness = 438.6f,
     )
 
-    /** ClashFeedbackSceneHost.swift:380 — .spring(response: 0.35, dampingFraction: 0.85) */
-    fun <T> sheetSpring(): SpringSpec<T> = spring(
-        dampingRatio = 0.85f,
-        stiffness = 322.3f,
-    )
-
     /** iOS UIScrollView overscroll bounce-back spring (response ≈ 0.38s, damping = 0.86). */
     val OverscrollReboundSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.86f,

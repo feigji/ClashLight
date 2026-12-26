@@ -82,11 +82,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-data class ProxyGroupUi(
-    val name: String,
-    val group: ProxyGroup,
-)
-
 data class StorageStats(
     val importedBytes: Long = 0L,
     val pendingBytes: Long = 0L,
@@ -274,7 +269,6 @@ data class ClashUiState(
     val runtimeStats: CoreRuntimeStats = CoreRuntimeStats(),
     val dnsQueryResult: CoreDnsQueryResult? = null,
     val isQueryingDns: Boolean = false,
-    val isLogSubscribed: Boolean = false,
     val persistOverride: ConfigurationOverride = ConfigurationOverride(),
     val providers: List<Provider> = emptyList(),
     val updatingProviders: Set<String> = emptySet(),
@@ -402,10 +396,14 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     private val proxyDelayRefreshInFlight = AtomicBoolean(false)
     private val persistedLogsLoaded = AtomicBoolean(false)
     private val logSequence = AtomicLong(0L)
+    private val rulesScreenRefCount = AtomicInteger(0)
 
     @Volatile
     private var isInForeground: Boolean = false
+    @Volatile
+    private var isLogSubscribed: Boolean = false
     private var lastRefreshAllElapsedMs: Long = 0L
+    private var lastStatusSyncElapsedMs: Long = 0L
 
     private var activeLogWriterDate: String? = null
     private var activeLogWriter: BufferedWriter? = null
@@ -485,6 +483,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
         override fun onProfileChanged() {
             invalidateProfileNodeCountCache()
+            _state.update { it.copy(singleNodeDelays = emptyMap()) }
             refreshProfiles(force = true)
             refreshRulesForActiveProfile(force = true)
         }
@@ -592,7 +591,17 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         _pendingDeepLink.value = null
     }
 
-    private fun syncInitialStatus() {
+    private fun syncInitialStatus(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastStatusSyncElapsedMs > 0L && now - lastStatusSyncElapsedMs < 500L) {
+            if (_state.value.isRunning && isInForeground) {
+                startTrafficTicker()
+            } else {
+                stopTrafficTicker()
+            }
+            return
+        }
+        lastStatusSyncElapsedMs = now
         val status = statusClient.runningStatus()
         val running = status != null
         _state.update {
@@ -616,10 +625,17 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         }
         lastRefreshAllElapsedMs = now
         refreshProfiles(force = force)
-        refreshClashState(force = force)
         refreshRulesForActiveProfile(force = force)
-        refreshLanShare(force = force)
-        refreshPersistOverride()
+        viewModelScope.launch {
+            val sharedOverride = runCatching {
+                withClash { queryOverride(Clash.OverrideSlot.Persist) }
+            }.getOrNull()
+            if (sharedOverride != null) {
+                _state.update { it.copy(persistOverride = sharedOverride) }
+            }
+            refreshClashState(force = force, preloadedOverride = sharedOverride)
+            refreshLanShare(force = force, preloadedOverride = sharedOverride)
+        }
     }
 
     private fun invalidateProfileNodeCountCache(uuid: UUID? = null) {
@@ -749,13 +765,14 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun refreshClashState(force: Boolean = false) {
+    fun refreshClashState(force: Boolean = false, preloadedOverride: ConfigurationOverride? = null) {
         if (force) {
             proxyGroupsGeneration.incrementAndGet()
         }
         if (!refreshClashStateGuard.tryAcquire(coalescePending = force)) return
         viewModelScope.launch {
             var keepRunning = true
+            var overrideForIter = preloadedOverride
             try {
                 while (keepRunning) {
                     currentCoroutineContext().ensureActive()
@@ -764,7 +781,9 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                         val tunnel = withClash { queryTunnelState() }
                         val coreVer = withClash { queryCoreVersion() }.replace("_", "-")
                         val providers = withClash { queryProviders() }
-                        val persistMode = withClash { queryOverride(Clash.OverrideSlot.Persist).mode }
+                        val persistMode = overrideForIter?.mode
+                            ?: withClash { queryOverride(Clash.OverrideSlot.Persist).mode }
+                        overrideForIter = null
                         val runtimeStats = runCatching {
                             val raw = withClash { queryRuntimeStatsJson() }
                             json.decodeFromString(CoreRuntimeStats.serializer(), raw)
@@ -927,7 +946,26 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         return displayName to chosenDelay
     }
 
+    fun setRulesScreenVisible(visible: Boolean) {
+        if (visible) {
+            val count = rulesScreenRefCount.incrementAndGet()
+            if (count == 1) {
+                refreshRulesForActiveProfile(force = true)
+            }
+        } else {
+            val remaining = rulesScreenRefCount.updateAndGet { cur -> (cur - 1).coerceAtLeast(0) }
+            if (remaining == 0) {
+                _state.update { s ->
+                    if (s.rulesSummary.rules.isEmpty() && s.rulesSummary.targetBuckets.isEmpty()) s
+                    else s.copy(rulesSummary = s.rulesSummary.withoutDetails())
+                }
+            }
+        }
+    }
+
     private suspend fun refreshRulesOnce() {
+        val includeDetails = rulesScreenRefCount.get() > 0
+
         // 1. Prefer live rules from running mihomo core (thin bridge IPC)
         if (_state.value.isRunning) {
             val liveParsed = runCatching {
@@ -935,13 +973,19 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                 val dtos = json.decodeFromString(ListSerializer(CoreRuntimeRuleDto.serializer()), rawJson)
                 val ruleProviders = _state.value.providers.count { it.type == Provider.Type.Rule }
                 if (dtos.isNotEmpty()) {
-                    RuleParser.fromCoreRules(dtos, ruleProviderCount = ruleProviders, schemeName = "原始配置")
+                    RuleParser.fromCoreRules(
+                        dtoList = dtos,
+                        ruleProviderCount = ruleProviders,
+                        schemeName = "原始配置",
+                        includeDetails = includeDetails,
+                    )
                 } else null
             }.onFailure { e ->
                 if (e is CancellationException) throw e
             }.getOrNull()
             if (liveParsed != null) {
-                _state.update { it.copy(rulesSummary = liveParsed) }
+                val finalSummary = if (rulesScreenRefCount.get() > 0) liveParsed else liveParsed.withoutDetails()
+                _state.update { it.copy(rulesSummary = finalSummary) }
                 return
             }
         }
@@ -956,8 +1000,13 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             val uri = filesClient.buildDocumentUri("${active.uuid}/config.yaml")
             val text = app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             if (!text.isNullOrBlank()) {
-                val parsed = RuleParser.parseYaml(text, schemeName = "原始配置")
-                _state.update { it.copy(rulesSummary = parsed) }
+                val parsed = RuleParser.parseYaml(
+                    yamlText = text,
+                    schemeName = "原始配置",
+                    includeDetails = includeDetails,
+                )
+                val finalSummary = if (rulesScreenRefCount.get() > 0) parsed else parsed.withoutDetails()
+                _state.update { it.copy(rulesSummary = finalSummary) }
             } else {
                 _state.update { it.copy(rulesSummary = RulesSummary(schemeName = "原始配置")) }
             }
@@ -1170,11 +1219,11 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startLogSubscription() {
         val (generation, channel) = synchronized(logSubscriptionStateLock) {
-            if (!isInForeground || !_state.value.logRecordingEnabled || !_state.value.isRunning || _state.value.isLogSubscribed) {
+            if (!isInForeground || !_state.value.logRecordingEnabled || !_state.value.isRunning || isLogSubscribed) {
                 return
             }
             val nextGen = logSubscriptionGeneration.incrementAndGet()
-            _state.update { it.copy(isLogSubscribed = true) }
+            isLogSubscribed = true
 
             val newChannel = Channel<LogMessage>(
                 capacity = LOG_CHANNEL_CAPACITY,
@@ -1253,7 +1302,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     synchronized(logSubscriptionStateLock) {
                         if (logChannel === channel) {
                             logChannel = null
-                            _state.update { s -> s.copy(isLogSubscribed = false) }
+                            isLogSubscribed = false
                         }
                     }
                 }
@@ -1263,13 +1312,11 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopLogSubscription() {
         val generation = synchronized(logSubscriptionStateLock) {
-            val wasSubscribed = _state.value.isLogSubscribed
+            val wasSubscribed = isLogSubscribed
             val activeChannel = logChannel
             if (!wasSubscribed && activeChannel == null) return
             val nextGen = logSubscriptionGeneration.incrementAndGet()
-            if (wasSubscribed) {
-                _state.update { it.copy(isLogSubscribed = false) }
-            }
+            isLogSubscribed = false
             logChannel = null
             activeChannel?.close()
             nextGen
@@ -1279,9 +1326,11 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             logObserverMutex.withLock {
                 if (logSubscriptionGeneration.get() != generation) return@withLock
                 runCatching {
-                    withClash {
-                        if (logSubscriptionGeneration.get() != generation) return@withClash
-                        setLogObserver(null)
+                    withTimeoutOrNull(1_500L) {
+                        withClash {
+                            if (logSubscriptionGeneration.get() != generation) return@withClash
+                            setLogObserver(null)
+                        }
                     }
                 }
             }
@@ -1823,7 +1872,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             showFeedback("该配置尚未保存提交，请先在配置中心保存", isError = true)
             return
         }
-        _state.update { it.copy(switchingProfileId = profile.uuid) }
+        _state.update { it.copy(switchingProfileId = profile.uuid, singleNodeDelays = emptyMap()) }
         viewModelScope.launch {
             runCatching {
                 withProfile { setActive(profile) }
@@ -1992,6 +2041,34 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             val completed = AtomicInteger(0)
             val url = prefs.delayTestUrl
             val nodeSet = nodesToTest.toSet()
+            val pendingLock = Any()
+            val pendingDelays = HashMap<String, Int>()
+
+            fun flushPendingBatch() {
+                val snapshot: Map<String, Int> = synchronized(pendingLock) {
+                    if (pendingDelays.isEmpty()) return
+                    HashMap(pendingDelays).also { pendingDelays.clear() }
+                }
+                val done = completed.get()
+                _state.update { s ->
+                    val nextDelays = s.singleNodeDelays.toMutableMap().apply {
+                        putAll(snapshot)
+                    }
+                    val (nodeName, nodeDelay) = resolvePrimaryNode(
+                        names = s.proxyGroupNames,
+                        groups = s.proxyGroups,
+                        mode = s.outboundMode,
+                        delays = nextDelays,
+                    )
+                    s.copy(
+                        singleNodeDelays = nextDelays,
+                        testingNodes = s.testingNodes - snapshot.keys,
+                        sweepProgress = done to total,
+                        primaryNodeName = nodeName,
+                        primaryNodeDelay = nodeDelay,
+                    )
+                }
+            }
 
             _state.update {
                 it.copy(
@@ -2002,39 +2079,36 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val sem = Semaphore(6)
                 coroutineScope {
-                    nodesToTest.map { proxyName ->
-                        async(Dispatchers.IO) {
-                            sem.withPermit {
-                                if (!isActive) return@withPermit
-                                val ms = runCatching {
-                                    withClash { urlTestProxy(proxyName, url, 5000) }
-                                }.getOrDefault(0)
-                                if (!isActive) return@withPermit
-                                val done = completed.incrementAndGet()
-                                val delayValue = if (ms > 0) ms else -1
-                                _state.update { s ->
-                                    val nextDelays = s.singleNodeDelays.toMutableMap().apply {
-                                        put(proxyName, delayValue)
+                    val flusher = launch {
+                        while (isActive) {
+                            delay(150L)
+                            flushPendingBatch()
+                        }
+                    }
+                    try {
+                        nodesToTest.map { proxyName ->
+                            async(Dispatchers.IO) {
+                                sem.withPermit {
+                                    if (!isActive) return@withPermit
+                                    val ms = runCatching {
+                                        withClash { urlTestProxy(proxyName, url, 5000) }
+                                    }.getOrDefault(0)
+                                    if (!isActive) return@withPermit
+                                    completed.incrementAndGet()
+                                    val delayValue = if (ms > 0) ms else -1
+                                    synchronized(pendingLock) {
+                                        pendingDelays[proxyName] = delayValue
                                     }
-                                    val (nodeName, nodeDelay) = resolvePrimaryNode(
-                                        names = s.proxyGroupNames,
-                                        groups = s.proxyGroups,
-                                        mode = s.outboundMode,
-                                        delays = nextDelays,
-                                    )
-                                    s.copy(
-                                        singleNodeDelays = nextDelays,
-                                        testingNodes = s.testingNodes - proxyName,
-                                        sweepProgress = done to total,
-                                        primaryNodeName = nodeName,
-                                        primaryNodeDelay = nodeDelay,
-                                    )
                                 }
                             }
-                        }
-                    }.awaitAll()
+                        }.awaitAll()
+                    } finally {
+                        flusher.cancel()
+                        flushPendingBatch()
+                    }
                 }
             } finally {
+                flushPendingBatch()
                 _state.update {
                     it.copy(
                         sweepProgress = null,
@@ -2337,19 +2411,23 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         current.forEach { updateProvider(it) }
     }
 
-    fun refreshLanShare(force: Boolean = false) {
+    fun refreshLanShare(force: Boolean = false, preloadedOverride: ConfigurationOverride? = null) {
         if (!refreshLanShareGuard.tryAcquire(coalescePending = force)) return
         viewModelScope.launch {
             var keepRunning = true
+            var overrideForIter = preloadedOverride
             try {
                 while (keepRunning) {
                     currentCoroutineContext().ensureActive()
                     val addresses = withContext(Dispatchers.IO) { enumerateLocalIpv4() }
                     val primary = addresses.firstOrNull { it.first.startsWith("Wi-Fi") } ?: addresses.firstOrNull()
                     runCatching {
-                        val override = withClash { queryOverride(Clash.OverrideSlot.Persist) }
+                        val override = overrideForIter
+                            ?: withClash { queryOverride(Clash.OverrideSlot.Persist) }
+                        overrideForIter = null
                         _state.update {
                             it.copy(
+                                persistOverride = override,
                                 lanIp = primary?.second,
                                 lanInterfaceLabel = primary?.first,
                                 lanShare = LanShareState(
@@ -2434,7 +2512,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                 val saved = withClash {
                     val current = queryOverride(Clash.OverrideSlot.Persist)
                     transform(current)
-                    if (requiresSecretForExternalController(current.externalController, current.secret)) {
+                    if (hasUnsafeExternalController(current)) {
                         false
                     } else {
                         patchOverride(Clash.OverrideSlot.Persist, current)

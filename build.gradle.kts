@@ -59,8 +59,8 @@ subprojects {
             minSdk = 21
             targetSdk = 35
 
-            versionName = "1.0.8"
-            versionCode = 211048
+            versionName = "1.0.9"
+            versionCode = 211049
 
             resValue("string", "release_name", "v$versionName")
             resValue("integer", "release_code", "$versionCode")
@@ -132,15 +132,6 @@ subprojects {
                 if (isApp && !removeSuffix) {
                     applicationIdSuffix = ".meta"
                 }
-            }
-        }
-
-        sourceSets {
-            getByName("meta") {
-                java.srcDirs("src/foss/java")
-            }
-            getByName("alpha") {
-                java.srcDirs("src/foss/java")
             }
         }
 

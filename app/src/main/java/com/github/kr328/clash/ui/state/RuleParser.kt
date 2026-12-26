@@ -6,7 +6,6 @@ data class ParsedRule(
     val type: String,
     val payload: String,
     val target: String,
-    val raw: String,
     val hitCount: Long = 0L,
     val size: Int = -1,
     val disabled: Boolean = false,
@@ -18,12 +17,18 @@ data class ParsedRule(
 data class RulesSummary(
     val schemeName: String = "原始配置",
     val rules: List<ParsedRule> = emptyList(),
+    val totalRuleCount: Int = rules.size,
     val ruleProviderCount: Int = 0,
-    val topTargets: List<Pair<String, Int>> = emptyList(),
     val targetBuckets: List<Pair<String, Int>> = emptyList(),
     val fallbackRule: ParsedRule? = null,
     val isLiveFromCore: Boolean = false,
-)
+) {
+    fun withoutDetails(): RulesSummary = copy(
+        rules = emptyList(),
+        targetBuckets = emptyList(),
+        fallbackRule = null,
+    )
+}
 
 @Serializable
 data class CoreRuntimeRuleDto(
@@ -56,8 +61,8 @@ object RuleParser {
         return RulesSummary(
             schemeName = schemeName,
             rules = rules,
+            totalRuleCount = rules.size,
             ruleProviderCount = ruleProviderCount,
-            topTargets = buckets.take(5),
             targetBuckets = buckets,
             fallbackRule = fallback,
             isLiveFromCore = isLiveFromCore,
@@ -68,14 +73,22 @@ object RuleParser {
         dtoList: List<CoreRuntimeRuleDto>,
         ruleProviderCount: Int,
         schemeName: String = "原始配置",
+        includeDetails: Boolean = true,
     ): RulesSummary {
+        if (!includeDetails) {
+            return RulesSummary(
+                schemeName = schemeName,
+                rules = emptyList(),
+                totalRuleCount = dtoList.size,
+                ruleProviderCount = ruleProviderCount,
+                isLiveFromCore = true,
+            )
+        }
         val mapped = dtoList.map { r ->
-            val raw = if (r.payload.isNotBlank()) "${r.type},${r.payload},${r.proxy}" else "${r.type},${r.proxy}"
             ParsedRule(
                 type = r.type,
                 payload = r.payload,
                 target = r.proxy,
-                raw = raw,
                 hitCount = r.hitCount,
                 size = r.size,
                 disabled = r.disabled,
@@ -89,8 +102,13 @@ object RuleParser {
         )
     }
 
-    fun parseYaml(yamlText: String, schemeName: String = "原始配置"): RulesSummary {
-        val rules = mutableListOf<ParsedRule>()
+    fun parseYaml(
+        yamlText: String,
+        schemeName: String = "原始配置",
+        includeDetails: Boolean = true,
+    ): RulesSummary {
+        val rules = if (includeDetails) mutableListOf<ParsedRule>() else null
+        var ruleCount = 0
         var ruleProviderCount = 0
         var section: String? = null
         var providerIndent = -1
@@ -121,7 +139,8 @@ object RuleParser {
                             .substringBefore(" #")
                             .trim()
                         if (content.isNotEmpty()) {
-                            rules.add(parseRuleLine(content))
+                            ruleCount++
+                            rules?.add(parseRuleLine(content))
                         }
                     }
                 }
@@ -134,6 +153,16 @@ object RuleParser {
                     }
                 }
             }
+        }
+
+        if (!includeDetails || rules == null) {
+            return RulesSummary(
+                schemeName = schemeName,
+                rules = emptyList(),
+                totalRuleCount = ruleCount,
+                ruleProviderCount = ruleProviderCount,
+                isLiveFromCore = false,
+            )
         }
 
         return buildSummary(
@@ -194,19 +223,16 @@ object RuleParser {
                 type = parts[0],
                 payload = parts[1],
                 target = parts[2],
-                raw = line,
             )
             parts.size == 2 -> ParsedRule(
                 type = parts[0],
                 payload = "",
                 target = parts[1],
-                raw = line,
             )
             else -> ParsedRule(
                 type = "RULE",
                 payload = line,
                 target = "",
-                raw = line,
             )
         }
     }

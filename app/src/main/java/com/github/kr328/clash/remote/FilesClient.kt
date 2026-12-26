@@ -38,26 +38,10 @@ class FilesClient(private val context: Context) {
         } ?: emptyList()
     }
 
-    suspend fun renameDocument(documentId: String, name: String) = withContext(Dispatchers.IO) {
-        val uri = buildDocumentUri(documentId)
-
-        DC.renameDocument(context.contentResolver, uri, name)
-    }
-
     suspend fun deleteDocument(documentId: String) = withContext(Dispatchers.IO) {
         val uri = buildDocumentUri(documentId)
 
         DC.deleteDocument(context.contentResolver, uri)
-    }
-
-    suspend fun importDocument(
-        parentDocumentId: String,
-        source: Uri,
-        name: String
-    ) = withContext(Dispatchers.IO) {
-        val target = buildDocumentUri("$parentDocumentId/$name")
-
-        context.contentResolver.copyContentTo(source, target)
     }
 
     suspend fun copyDocument(

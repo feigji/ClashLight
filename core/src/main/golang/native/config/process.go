@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"strings"
 
 	"github.com/dlclark/regexp2"
@@ -46,12 +48,18 @@ func patchOverride(cfg *config.RawConfig, _ string) error {
 func patchExternalController(cfg *config.RawConfig, _ string) error {
 	cfg.ExternalController = ""
 	cfg.ExternalControllerTLS = ""
+	cfg.ExternalDohServer = ""
+	cfg.ExternalUI = ""
+	cfg.ExternalUIURL = ""
+	cfg.ExternalUIName = ""
+	cfg.ExternalControllerCors = config.RawCors{}
 
 	return nil
 }
 
 func patchInbound(cfg *config.RawConfig, _ string) error {
 	cfg.AllowLan = false
+	cfg.BindAddress = "*"
 	cfg.MixedPort = 0
 	cfg.Port = 0
 	cfg.SocksPort = 0
@@ -60,19 +68,76 @@ func patchInbound(cfg *config.RawConfig, _ string) error {
 	cfg.ShadowSocksConfig = ""
 	cfg.VmessConfig = ""
 	cfg.Tunnels = nil
+	cfg.TuicServer = config.RawTuicServer{}
 	cfg.DNS.Listen = ""
 	cfg.ExternalControllerUnix = ""
 	cfg.ExternalControllerPipe = ""
 	cfg.Secret = ""
 	cfg.Authentication = []string{}
+	cfg.SkipAuthPrefixes = nil
+	cfg.LanAllowedIPs = nil
+	cfg.LanDisAllowedIPs = nil
 	cfg.Listeners = nil
 
 	return nil
 }
 
+func isLoopbackControllerAddr(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return true
+	}
+	if idx := strings.Index(s, "://"); idx >= 0 {
+		s = s[idx+3:]
+	}
+	if idx := strings.IndexByte(s, '/'); idx >= 0 {
+		s = s[:idx]
+	}
+	if s == "" || strings.HasPrefix(s, ":") {
+		return false
+	}
+	host := s
+	if strings.HasPrefix(s, "[") {
+		if h, _, err := net.SplitHostPort(s); err == nil {
+			host = h
+		} else if closeIdx := strings.IndexByte(s, ']'); closeIdx > 1 {
+			host = s[1:closeIdx]
+		} else {
+			return false
+		}
+	} else if h, _, err := net.SplitHostPort(s); err == nil {
+		host = h
+	}
+	host = strings.TrimSpace(strings.ToLower(host))
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || host == "localhost." {
+		return true
+	}
+	if z := strings.IndexByte(host, '%'); z >= 0 {
+		host = host[:z]
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return addr.Unmap().IsLoopback()
+}
+
 func patchGeneral(cfg *config.RawConfig, profileDir string) error {
 	cfg.Interface = ""
 	cfg.RoutingMark = 0
+	if strings.TrimSpace(cfg.Secret) == "" {
+		if cfg.ExternalController != "" && !isLoopbackControllerAddr(cfg.ExternalController) {
+			log.Warnln("Cleared non-loopback external-controller without secret")
+			cfg.ExternalController = ""
+		}
+		if cfg.ExternalControllerTLS != "" && !isLoopbackControllerAddr(cfg.ExternalControllerTLS) {
+			log.Warnln("Cleared non-loopback external-controller-tls without secret")
+			cfg.ExternalControllerTLS = ""
+		}
+	}
 	if cfg.ExternalController != "" || cfg.ExternalControllerTLS != "" {
 		cfg.ExternalUI = profileDir + "/ui"
 	}

@@ -120,7 +120,9 @@ fun HomeScreen(
     val isScrolling: () -> Boolean = remember(scrollState) { { scrollState.isScrollInProgress } }
 
     LaunchedEffect(Unit) {
-        onRefreshLanIp(false)
+        if (state.lanIp == null) {
+            onRefreshLanIp(false)
+        }
     }
 
     val proxyPreviewNames = remember(state.proxyGroupNames, state.proxyGroups) {
@@ -236,7 +238,7 @@ fun HomeScreen(
                         if (state.outboundMode == TunnelState.Mode.Rule) {
                             RulesSummaryCard(
                                 schemeName = state.rulesSummary.schemeName,
-                                ruleCount = state.rulesSummary.rules.size,
+                                ruleCount = state.rulesSummary.totalRuleCount,
                                 ruleProviderCount = state.rulesSummary.ruleProviderCount,
                                 onClick = onOpenRules,
                             )

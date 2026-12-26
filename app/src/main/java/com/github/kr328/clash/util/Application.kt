@@ -24,7 +24,7 @@ object ApplicationObserver {
         }
 
     val createdActivities: Set<Activity>
-        get() = _createdActivities
+        get() = synchronized(activityObserver) { _createdActivities.toSet() }
 
     private val activityObserver = object : Application.ActivityLifecycleCallbacks {
         @Synchronized
@@ -70,13 +70,17 @@ fun Context.verifyApk(): Boolean {
 
         val regexNativeLibrary = Regex("lib/(\\S+)/libclash.so")
         val availableAbi = Build.SUPPORTED_ABIS.toSet()
-        val apkAbi = sources
-            .asSequence()
-            .filter { File(it).exists() }
-            .flatMap { ZipFile(it).entries().asSequence() }
-            .mapNotNull { regexNativeLibrary.matchEntire(it.name) }
-            .mapNotNull { it.groups[1]?.value }
-            .toSet()
+        val apkAbi = buildSet {
+            for (source in sources) {
+                if (!File(source).exists()) continue
+                ZipFile(source).use { zip ->
+                    zip.entries().asSequence()
+                        .mapNotNull { regexNativeLibrary.matchEntire(it.name) }
+                        .mapNotNull { it.groups[1]?.value }
+                        .forEach { add(it) }
+                }
+            }
+        }
 
         availableAbi.intersect(apkAbi).isNotEmpty()
     } catch (e: Exception) {

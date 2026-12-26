@@ -209,6 +209,39 @@ fun IosSwitch(
 }
 
 /**
+ * Shared iOS grouped toggle row (title, optional subtitle, trailing IosSwitch).
+ */
+@Composable
+fun IosToggleRow(
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val palette = LocalClashPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .iosRowClickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, color = palette.textPrimary, fontSize = 16.5.sp)
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(text = subtitle, color = palette.textSecondary, fontSize = 12.5.sp, lineHeight = 17.sp)
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        IosSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
+    }
+}
+
+/**
  * Borderless iOS press-scale icon tap target (replaces Material IconButton ripple).
  */
 @Composable

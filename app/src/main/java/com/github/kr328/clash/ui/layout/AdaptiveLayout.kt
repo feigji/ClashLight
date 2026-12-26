@@ -55,7 +55,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.kr328.clash.ui.components.ClashCatCircleIcon
@@ -99,12 +98,6 @@ data class ClashAdaptiveLayout(
             else -> Dp.Unspecified
         }
 
-    val gridMaxWidth: Dp
-        get() = detailMaxWidth
-
-    val listMaxWidth: Dp
-        get() = detailMaxWidth
-
     /**
      * ClashTheme.Regular.Detail.horizontalInset = 56pt on iPad landscape (ClashTheme.swift:222),
      * ClashTheme.Spacing.standard = 16pt on phone (ClashTheme.swift:17).
@@ -115,14 +108,6 @@ data class ClashAdaptiveLayout(
             isWideCompact -> 24.dp
             else -> ClashMetrics.SpacingStandard
         }
-
-    /** ClashTheme.Spacing.section = 24pt (ClashTheme.swift:18, ClashHomeView.swift:250). */
-    val sectionSpacing: Dp
-        get() = ClashMetrics.SpacingSection
-
-    /** ClashTheme.Spacing.section = 24pt between home primary cards. */
-    val cardSpacing: Dp
-        get() = ClashMetrics.SpacingSection
 
     /** ClashHomeView.swift:292-298: contentTopInset = 48pt (iPad) / 24pt (phone). */
     val homeContentTopInset: Dp
@@ -150,13 +135,8 @@ data class ClashAdaptiveLayout(
     val iconBadgeGlyphSize: Dp
         get() = 17.dp
 
-    val textScale: Float
-        get() = if (isTabletLandscape) 1.03f else 1.0f
-
     val bottomBarClearance: Dp
         get() = if (isTabletLandscape) 36.dp else 110.dp
-
-    fun sp(baseSp: Float): TextUnit = (baseSp * textScale).sp
 }
 
 fun computeClashAdaptiveLayout(maxWidth: Dp, maxHeight: Dp): ClashAdaptiveLayout {

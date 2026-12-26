@@ -44,8 +44,8 @@ class MainApplication : Application() {
             geoipFile.delete()
         }
         if (!geoipFile.exists()) {
-            FileOutputStream(geoipFile).use {
-                assets.open("geoip.metadb").copyTo(it)
+            assets.open("geoip.metadb").use { input ->
+                FileOutputStream(geoipFile).use { output -> input.copyTo(output) }
             }
         }
 
@@ -54,8 +54,8 @@ class MainApplication : Application() {
             geositeFile.delete()
         }
         if (!geositeFile.exists()) {
-            FileOutputStream(geositeFile).use {
-                assets.open("geosite.dat").copyTo(it)
+            assets.open("geosite.dat").use { input ->
+                FileOutputStream(geositeFile).use { output -> input.copyTo(output) }
             }
         }
 
@@ -64,8 +64,8 @@ class MainApplication : Application() {
             asnFile.delete()
         }
         if (!asnFile.exists()) {
-            FileOutputStream(asnFile).use {
-                assets.open("ASN.mmdb").copyTo(it)
+            assets.open("ASN.mmdb").use { input ->
+                FileOutputStream(asnFile).use { output -> input.copyTo(output) }
             }
         }
 
@@ -74,8 +74,8 @@ class MainApplication : Application() {
             bundleMRSFile.delete()
         }
         if (!bundleMRSFile.exists()) {
-            FileOutputStream(bundleMRSFile).use {
-                assets.open("BundleMRS.7z").copyTo(it)
+            assets.open("BundleMRS.7z").use { input ->
+                FileOutputStream(bundleMRSFile).use { output -> input.copyTo(output) }
             }
         }
     }

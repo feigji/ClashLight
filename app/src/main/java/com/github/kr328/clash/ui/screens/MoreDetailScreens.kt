@@ -1,6 +1,5 @@
 package com.github.kr328.clash.ui.screens
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -53,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.kr328.clash.BuildConfig
 import com.github.kr328.clash.design.store.UiStore
+import com.github.kr328.clash.design.store.UiStore.Companion.mainActivityAlias
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.ClashCatCircleIcon
@@ -64,7 +64,7 @@ import com.github.kr328.clash.ui.components.ClashTopBar
 import com.github.kr328.clash.ui.components.IosBorderlessTextField
 import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosPrimaryButton
-import com.github.kr328.clash.ui.components.IosSwitch
+import com.github.kr328.clash.ui.components.IosToggleRow
 import com.github.kr328.clash.ui.components.iosRowClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
@@ -122,7 +122,7 @@ fun VpnSettingsScreen(
                         title = "路由与隧道",
                         footer = "修改 VPN 隧道选项后，在下次启动连接时生效。",
                     ) {
-                        SettingsSwitchRow(
+                        IosToggleRow(
                             title = "绕过私有网络",
                             subtitle = "局域网与内网地址不经过 VPN 隧道",
                             checked = bypassPrivate,
@@ -133,7 +133,7 @@ fun VpnSettingsScreen(
                             },
                         )
                         ClashRowDivider(startIndent = 16.dp)
-                        SettingsSwitchRow(
+                        IosToggleRow(
                             title = "DNS 劫持",
                             subtitle = "自动接管 VPN 内的 DNS 请求并交由内核解析",
                             checked = dnsHijacking,
@@ -144,7 +144,7 @@ fun VpnSettingsScreen(
                             },
                         )
                         ClashRowDivider(startIndent = 16.dp)
-                        SettingsSwitchRow(
+                        IosToggleRow(
                             title = "附加 HTTP 系统代理",
                             subtitle = "为兼容应用提供本机代理信息（Android 10+）",
                             checked = systemProxy,
@@ -154,7 +154,7 @@ fun VpnSettingsScreen(
                             },
                         )
                         ClashRowDivider(startIndent = 16.dp)
-                        SettingsSwitchRow(
+                        IosToggleRow(
                             title = "允许应用绕过 VPN",
                             subtitle = "允许声明绕过权限的本机应用直连网络",
                             checked = allowBypass,
@@ -164,13 +164,14 @@ fun VpnSettingsScreen(
                             },
                         )
                         ClashRowDivider(startIndent = 16.dp)
-                        SettingsSwitchRow(
+                        IosToggleRow(
                             title = "允许 IPv6",
-                            subtitle = "为虚拟网卡分配 IPv6 地址与路由",
+                            subtitle = "默认开启，为虚拟网卡分配 IPv6 地址与路由",
                             checked = allowIpv6,
                             onCheckedChange = {
                                 allowIpv6 = it
                                 serviceStore.allowIpv6 = it
+                                onSavedMessage("已更新 IPv6 设置，下次连接生效")
                             },
                         )
                     }
@@ -182,7 +183,7 @@ fun VpnSettingsScreen(
                         Column(modifier = Modifier.padding(16.dp)) {
                             ClashSegmentedControl(
                                 options = listOf("gVisor", "System", "Mixed"),
-                                selectedIndex = stacks.indexOf(tunStack.lowercase()).coerceAtLeast(0),
+                                selectedIndex = stacks.indexOf(tunStack.lowercase()).let { if (it >= 0) it else 1 },
                                 onSelect = { idx ->
                                     tunStack = stacks[idx]
                                     serviceStore.tunStackMode = tunStack
@@ -242,7 +243,7 @@ fun ClientSettingsScreen(
                     ClashGroupedSection(
                         footer = "切换节点或出站模式时立即断开旧连接，避免长连接继续沿用原线路。",
                     ) {
-                        SettingsSwitchRow(
+                        IosToggleRow(
                             title = "切换节点或模式时关闭连接",
                             checked = state.closeConnectionsOnSwitch,
                             onCheckedChange = onCloseConnectionsOnSwitchChange,
@@ -299,7 +300,7 @@ fun ClientSettingsScreen(
                         title = "桌面与隐私",
                         footer = "隐藏桌面图标后，可在系统拨号盘输入 *#*#252745444#*#* 重新打开 Clash Light。",
                     ) {
-                        SettingsSwitchRow(
+                        IosToggleRow(
                             title = "从最近任务列表中隐藏",
                             subtitle = "划卡或切换任务时不显示应用卡片（VPN 仍正常保活）",
                             checked = hideFromRecents,
@@ -310,7 +311,7 @@ fun ClientSettingsScreen(
                             },
                         )
                         ClashRowDivider(startIndent = 16.dp)
-                        SettingsSwitchRow(
+                        IosToggleRow(
                             title = "隐藏应用桌面图标",
                             subtitle = "仅保留快捷开关磁贴与拨号盘入口",
                             checked = hideAppIcon,
@@ -319,7 +320,7 @@ fun ClientSettingsScreen(
                                 uiStore.hideAppIcon = hidden
                                 runCatching {
                                     context.packageManager.setComponentEnabledSetting(
-                                        ComponentName(context, "com.github.kr328.clash.MainActivityAlias"),
+                                        context.mainActivityAlias,
                                         if (hidden) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
                                         else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                                         PackageManager.DONT_KILL_APP,
@@ -395,7 +396,7 @@ fun AppearanceScreen(
                             )
                         }
                         ClashRowDivider(startIndent = 16.dp)
-                        SettingsSwitchRow(
+                        IosToggleRow(
                             title = "深色模式下使用纯黑",
                             checked = state.pureBlackDark,
                             onCheckedChange = onPureBlackDarkChange,
@@ -1140,36 +1141,6 @@ private fun TrademarkNoticeRow(
             color = palette.textSecondary,
             fontSize = 13.sp,
             lineHeight = 18.sp,
-        )
-    }
-}
-
-@Composable
-private fun SettingsSwitchRow(
-    title: String,
-    subtitle: String? = null,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    val palette = LocalClashPalette.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .iosRowClickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, color = palette.textPrimary, fontSize = 16.5.sp)
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(text = subtitle, color = palette.textSecondary, fontSize = 12.5.sp, lineHeight = 17.sp)
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        IosSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
         )
     }
 }

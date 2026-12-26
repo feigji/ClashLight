@@ -3,8 +3,8 @@
     <string name="application_broken">Application Broken</string>
     <string name="application_crashed">Application Crashed</string>
     <string name="application_broken_tips">App lacks the necessary runtime components, which is usually caused by downloading an incomplete apk.</string>
-    <string name="meta_github_url" translatable="false">https://github.com/MetaCubeX/ClashMetaForAndroid</string>
+    <string name="meta_github_url" translatable="false">https://github.com/feigji/ClashLight</string>
     <string name="external_control_activity">External Control</string>
-    <string name="external_control_started">Clash.Meta service started</string>
-    <string name="external_control_stopped">Clash.Meta service stopped</string>
+    <string name="external_control_started">Clash Light service started</string>
+    <string name="external_control_stopped">Clash Light service stopped</string>
 </resources>

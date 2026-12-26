@@ -108,6 +108,7 @@ import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosBounceLazyColumn
 import com.github.kr328.clash.ui.components.IosConfirmSheet
 import com.github.kr328.clash.ui.components.IosMotion
+import com.github.kr328.clash.ui.components.IosToggleRow
 import com.github.kr328.clash.ui.components.IosOptionItem
 import com.github.kr328.clash.ui.components.IosOptionSheet
 import com.github.kr328.clash.ui.components.IosPrimaryButton
@@ -706,7 +707,8 @@ fun DnsSettingsScreen(
 
     var enableOverride by remember(state.persistOverride) { mutableStateOf(dns.enable ?: false) }
     var preferH3 by remember(state.persistOverride) { mutableStateOf(dns.preferH3 ?: false) }
-    var dnsIpv6 by remember(state.persistOverride) { mutableStateOf(dns.ipv6 ?: false) }
+    var dnsIpv6 by remember(state.persistOverride) { mutableStateOf(dns.ipv6) }
+    var showDnsIpv6Menu by remember { mutableStateOf(false) }
     var useHosts by remember(state.persistOverride) { mutableStateOf(dns.useHosts ?: true) }
     var appendSystemDns by remember(state.persistOverride) { mutableStateOf(state.persistOverride.app.appendSystemDns ?: true) }
     var enhancedMode by remember(state.persistOverride) { mutableStateOf(dns.enhancedMode ?: ConfigurationOverride.DnsEnhancedMode.FakeIp) }
@@ -800,11 +802,11 @@ fun DnsSettingsScreen(
                         }
 
                         ClashGroupedSection(title = "高级选项") {
-                            IosToggleRow(
+                            ClashGroupedRow(
                                 title = "DNS IPv6 解析",
-                                subtitle = "允许内核返回 AAAA 记录",
-                                checked = dnsIpv6,
-                                onCheckedChange = { dnsIpv6 = it },
+                                subtitle = "默认跟随配置（内核默认关）；控制是否返回 AAAA 记录",
+                                trailingText = formatIpv6TriState(dnsIpv6),
+                                onClick = { showDnsIpv6Menu = true },
                             )
                             ClashRowDivider(startIndent = 16.dp)
                             IosToggleRow(
@@ -847,8 +849,12 @@ fun DnsSettingsScreen(
                                     o.app.appendSystemDns = appendSystemDns
                                 } else {
                                     o.dns.enhancedMode = null
+                                    o.dns.ipv6 = null
+                                    o.dns.preferH3 = null
+                                    o.dns.useHosts = null
                                     o.dns.nameServer = null
                                     o.dns.fallback = null
+                                    o.app.appendSystemDns = null
                                 }
                             }, "DNS 覆写设置已保存，可在工具 → DNS 查询验证")
                         },
@@ -858,6 +864,34 @@ fun DnsSettingsScreen(
                 }
             }
         }
+    }
+
+    if (showDnsIpv6Menu) {
+        IosOptionSheet(
+            title = "DNS IPv6 解析",
+            subtitle = "跟随配置时不写入该覆写键，沿用配置文件设定（内核默认关闭）。",
+            items = listOf(
+                IosOptionItem(
+                    title = "跟随配置",
+                    subtitle = "不覆写，沿用配置文件或内核默认（关）",
+                    selected = dnsIpv6 == null,
+                    onClick = { dnsIpv6 = null },
+                ),
+                IosOptionItem(
+                    title = "开",
+                    subtitle = "强制允许内核返回 AAAA 记录",
+                    selected = dnsIpv6 == true,
+                    onClick = { dnsIpv6 = true },
+                ),
+                IosOptionItem(
+                    title = "关",
+                    subtitle = "强制禁止内核返回 AAAA 记录",
+                    selected = dnsIpv6 == false,
+                    onClick = { dnsIpv6 = false },
+                ),
+            ),
+            onDismiss = { showDnsIpv6Menu = false },
+        )
     }
 }
 
@@ -876,7 +910,7 @@ fun OverrideSettingsScreen(
     val layout = LocalClashAdaptiveLayout.current
     val o = state.persistOverride
 
-    var ipv6 by remember(o) { mutableStateOf(o.ipv6 ?: false) }
+    var ipv6 by remember(o) { mutableStateOf(o.ipv6) }
     var unifiedDelay by remember(o) { mutableStateOf(o.unifiedDelay ?: true) }
     var tcpConcurrent by remember(o) { mutableStateOf(o.tcpConcurrent ?: true) }
     var geodataMode by remember(o) { mutableStateOf(o.geodataMode ?: false) }
@@ -885,6 +919,7 @@ fun OverrideSettingsScreen(
     var secret by remember(o) { mutableStateOf(o.secret.orEmpty()) }
     var logLevel by remember(o) { mutableStateOf<LogMessage.Level?>(o.logLevel) }
     var findProcessMode by remember(o) { mutableStateOf(o.findProcessMode ?: ConfigurationOverride.FindProcessMode.Strict) }
+    var showIpv6Menu by remember { mutableStateOf(false) }
     var showLogLevelMenu by remember { mutableStateOf(false) }
     var showProcessMenu by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -914,11 +949,11 @@ fun OverrideSettingsScreen(
                         title = "内核行为覆写",
                         footer = "覆写项会在加载任意配置时合并到运行时参数中。",
                     ) {
-                        IosToggleRow(
+                        ClashGroupedRow(
                             title = "IPv6 流量支持",
-                            subtitle = "允许内核处理与转发 IPv6 连接",
-                            checked = ipv6,
-                            onCheckedChange = { ipv6 = it },
+                            subtitle = "默认跟随配置（内核默认开）；控制内核处理与转发 IPv6 连接",
+                            trailingText = formatIpv6TriState(ipv6),
+                            onClick = { showIpv6Menu = true },
                         )
                         ClashRowDivider(startIndent = 16.dp)
                         IosToggleRow(
@@ -1039,6 +1074,34 @@ fun OverrideSettingsScreen(
         }
     }
 
+    if (showIpv6Menu) {
+        IosOptionSheet(
+            title = "IPv6 流量支持",
+            subtitle = "跟随配置时不写入该覆写键，沿用配置文件设定（内核默认开启）。",
+            items = listOf(
+                IosOptionItem(
+                    title = "跟随配置",
+                    subtitle = "不覆写，沿用配置文件或内核默认（开）",
+                    selected = ipv6 == null,
+                    onClick = { ipv6 = null },
+                ),
+                IosOptionItem(
+                    title = "开",
+                    subtitle = "强制允许内核处理与转发 IPv6 连接",
+                    selected = ipv6 == true,
+                    onClick = { ipv6 = true },
+                ),
+                IosOptionItem(
+                    title = "关",
+                    subtitle = "强制禁用内核 IPv6 处理与转发",
+                    selected = ipv6 == false,
+                    onClick = { ipv6 = false },
+                ),
+            ),
+            onDismiss = { showIpv6Menu = false },
+        )
+    }
+
     if (showLogLevelMenu) {
         val options: List<LogMessage.Level?> = listOf(
             null,
@@ -1137,13 +1200,13 @@ fun BackupRestoreScreen(
                 ) {
                     ClashGroupedSection(
                         title = "本地文件备份",
-                        footer = "备份文件包含外观偏好、客户端设置、配置覆写及订阅链接清单，请妥善保管，勿随意分享给他人。",
+                        footer = "备份文件为未加密的明文 JSON，包含外观偏好、客户端设置、配置覆写（含外部控制访问密钥与局域网代理认证凭据）及订阅链接清单，请妥善保管，勿随意分享给他人。",
                     ) {
                         ClashGroupedRow(
                             icon = Icons.Rounded.Backup,
                             iconColor = ClashColors.BadgeBlue,
                             title = "导出备份文件",
-                            subtitle = "保存为 JSON 文件（${state.profiles.size} 份配置元数据）",
+                            subtitle = "保存为明文 JSON 文件（${state.profiles.size} 份配置元数据）",
                             onClick = { exportLauncher.launch("clash-light-backup.json") },
                         )
                         ClashRowDivider()
@@ -1151,7 +1214,7 @@ fun BackupRestoreScreen(
                             icon = Icons.Rounded.CloudDownload,
                             iconColor = ClashColors.BadgeGreen,
                             title = "从备份文件恢复",
-                            subtitle = "导入外观、客户端设置与覆写参数",
+                            subtitle = "导入外观、客户端设置、配置覆写并重建 URL 订阅",
                             onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
                         )
                     }
@@ -1163,34 +1226,10 @@ fun BackupRestoreScreen(
     }
 }
 
-@Composable
-private fun IosToggleRow(
-    title: String,
-    subtitle: String? = null,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    val palette = LocalClashPalette.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .iosRowClickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, color = palette.textPrimary, fontSize = 16.5.sp)
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(text = subtitle, color = palette.textSecondary, fontSize = 12.5.sp, lineHeight = 17.sp)
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        IosSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-        )
-    }
+private fun formatIpv6TriState(value: Boolean?): String = when (value) {
+    null -> "跟随配置"
+    true -> "开"
+    false -> "关"
 }
 
 /**

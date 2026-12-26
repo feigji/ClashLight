@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +101,7 @@ fun RulesScreen(
     onRefreshRules: () -> Unit,
     onOpenProxies: (targetGroup: String?) -> Unit,
     onUpdateProvider: (Provider) -> Unit,
+    onRulesScreenVisibleChanged: (Boolean) -> Unit = {},
     isSheetClose: Boolean = false,
     showSheetGrabber: Boolean = false,
     headerDragModifier: Modifier = Modifier,
@@ -111,8 +113,11 @@ fun RulesScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var debouncedQuery by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
-        onRefreshRules()
+    DisposableEffect(Unit) {
+        onRulesScreenVisibleChanged(true)
+        onDispose {
+            onRulesScreenVisibleChanged(false)
+        }
     }
 
     // 250ms search debounce matching ClashRulesView.swift:366-371
@@ -430,7 +435,24 @@ fun RulesScreen(
                                     }
 
                                     // Section 2: 规则 (N) grouped by target + 其余所有流量
-                                    if (summary.rules.isEmpty()) {
+                                    if (summary.rules.isEmpty() && summary.totalRuleCount > 0) {
+                                        ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 32.dp, horizontal = 20.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                LatencySpinningArc(size = 20.dp, color = palette.accent)
+                                                Text(
+                                                    text = "正在加载 ${summary.totalRuleCount} 条规则…",
+                                                    color = palette.textSecondary,
+                                                    fontSize = 13.5.sp,
+                                                )
+                                            }
+                                        }
+                                    } else if (summary.rules.isEmpty()) {
                                         ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
                                             Column(
                                                 modifier = Modifier

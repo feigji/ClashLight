@@ -3,8 +3,6 @@ package com.github.kr328.clash.ui
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.Crossfade
@@ -35,8 +33,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -172,13 +170,12 @@ private fun sidebarSelectionForRoute(
 @Composable
 fun ClashLightApp(
     viewModel: ClashViewModel = viewModel(),
-    onToggleClash: (() -> Unit)? = null,
+    onToggleClash: () -> Unit = {},
     onHideFromRecentsChanged: ((Boolean) -> Unit)? = null,
 ) {
-    val state by viewModel.state.collectAsState()
-    val pendingDeepLink by viewModel.pendingDeepLink.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val pendingDeepLink by viewModel.pendingDeepLink.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val navController = rememberNavController()
     val sheetController = remember { IosSheetOverlayController() }
 
@@ -192,16 +189,6 @@ fun ClashLightApp(
     var filesTargetProfile by remember { mutableStateOf<Profile?>(null) }
     var pendingExternalImport by remember { mutableStateOf<DeepLinkAction.OpenProfileImport?>(null) }
     var sidebarTransitionTargetRoute by remember { mutableStateOf<String?>(null) }
-
-    val vpnPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.startAfterVpnPermissionGranted()
-        } else {
-            viewModel.showFeedback("未授予 VPN 权限", isError = true)
-        }
-    }
 
     val navigateTopLevelFromSidebar: (SidebarDestination) -> Unit = remember(navController) {
         { dest ->
@@ -489,18 +476,7 @@ fun ClashLightApp(
                                                     state = state,
                                                     trafficState = viewModel.trafficState,
                                                     lanRefreshing = viewModel.lanRefreshing,
-                                                    onToggleClash = {
-                                                        if (onToggleClash != null) {
-                                                            onToggleClash()
-                                                        } else {
-                                                            scope.launch {
-                                                                val req = viewModel.toggleClash()
-                                                                if (req != null) {
-                                                                    vpnPermissionLauncher.launch(req)
-                                                                }
-                                                            }
-                                                        }
-                                                    },
+                                                    onToggleClash = onToggleClash,
                                                     onSelectMode = viewModel::setOutboundMode,
                                                     onOpenProfileCenter = {
                                                         if (adaptiveLayout.isTabletLandscape) {
@@ -640,6 +616,7 @@ fun ClashLightApp(
                                             navController.navigate(Routes.PROXIES)
                                         },
                                         onUpdateProvider = viewModel::updateProvider,
+                                        onRulesScreenVisibleChanged = viewModel::setRulesScreenVisible,
                                     )
                                 }
 
@@ -1005,6 +982,7 @@ fun ClashLightApp(
                                                         rulesSheetPushedProxyGroup = target ?: ""
                                                     },
                                                     onUpdateProvider = viewModel::updateProvider,
+                                                    onRulesScreenVisibleChanged = viewModel::setRulesScreenVisible,
                                                     isSheetClose = true,
                                                     showSheetGrabber = true,
                                                     headerDragModifier = headerDragModifier,

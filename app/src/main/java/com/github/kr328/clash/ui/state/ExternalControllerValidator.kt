@@ -6,9 +6,6 @@ import java.util.Locale
 internal const val NON_LOOPBACK_SECRET_REQUIRED_MESSAGE =
     "非回环监听地址必须设置访问密钥 (Secret)"
 
-internal const val BACKUP_CLEARED_UNSAFE_CONTROLLER_FEEDBACK =
-    "已恢复备份，但原外部控制非回环监听地址未设访问密钥 (Secret)，已清空该监听地址"
-
 /**
  * Returns true if [rawAddress] is blank (disabled) or targets a loopback interface
  * (127.0.0.0/8, localhost, ::1, or ::ffff:127.0.0.0/8). Non-loopback bindings such as
@@ -74,16 +71,26 @@ internal fun requiresSecretForExternalController(
     return secret.isNullOrBlank()
 }
 
+internal fun hasUnsafeExternalController(override: ConfigurationOverride): Boolean {
+    return requiresSecretForExternalController(override.externalController, override.secret) ||
+        requiresSecretForExternalController(override.externalControllerTLS, override.secret)
+}
+
 /**
- * Clears [ConfigurationOverride.externalController] in place when it binds a non-loopback address
- * with an empty/blank secret. Returns true if cleared.
+ * Clears [ConfigurationOverride.externalController] and [ConfigurationOverride.externalControllerTLS]
+ * in place when either binds a non-loopback address with an empty/blank secret. Returns true if cleared.
  */
 internal fun clearUnsafeExternalControllerIfNeeded(override: ConfigurationOverride): Boolean {
+    var cleared = false
     if (requiresSecretForExternalController(override.externalController, override.secret)) {
         override.externalController = null
-        return true
+        cleared = true
     }
-    return false
+    if (requiresSecretForExternalController(override.externalControllerTLS, override.secret)) {
+        override.externalControllerTLS = null
+        cleared = true
+    }
+    return cleared
 }
 
 private fun parseIpv4Octets(host: String): IntArray? {

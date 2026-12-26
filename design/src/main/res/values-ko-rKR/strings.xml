@@ -4,6 +4,6 @@
     <string name="application_crashed">앱 중지</string>
     <string name="application_broken_tips">불완전한 APK 다운로드로 인해 앱을 실행하는데 필요한 구성 요소가 누락되었습니다.</string>
     <string name="external_control_activity">External Control</string>
-    <string name="external_control_started">Clash.Meta service started</string>
-    <string name="external_control_stopped">Clash.Meta service stopped</string>
+    <string name="external_control_started">Clash Light service started</string>
+    <string name="external_control_stopped">Clash Light service stopped</string>
 </resources>

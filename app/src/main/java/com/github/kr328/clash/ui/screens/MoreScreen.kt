@@ -21,8 +21,16 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.github.kr328.clash.BuildConfig
 import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.service.store.ServiceStore
@@ -38,6 +46,8 @@ import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Matches iOS ClashMoreView (ClashMoreCatalog.swift) adapted for Clash Light:
@@ -62,11 +72,20 @@ fun MoreScreen(
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    val accessControlSummary = when (serviceStore.accessControlMode) {
-        AccessControlMode.AcceptAll -> "全部应用"
-        AccessControlMode.AcceptSelected -> "仅允许 ${serviceStore.accessControlPackages.size} 个"
-        AccessControlMode.DenySelected -> "已排除 ${serviceStore.accessControlPackages.size} 个"
+    var accessControlSummary by remember { mutableStateOf("全部应用") }
+
+    LaunchedEffect(lifecycleOwner, serviceStore) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            accessControlSummary = withContext(Dispatchers.IO) {
+                when (serviceStore.accessControlMode) {
+                    AccessControlMode.AcceptAll -> "全部应用"
+                    AccessControlMode.AcceptSelected -> "仅允许 ${serviceStore.accessControlPackages.size} 个"
+                    AccessControlMode.DenySelected -> "已排除 ${serviceStore.accessControlPackages.size} 个"
+                }
+            }
+        }
     }
 
     Column(
