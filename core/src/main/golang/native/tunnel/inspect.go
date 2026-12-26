@@ -169,7 +169,7 @@ func UrlTestProxy(name string, testUrl string, timeoutMs int) int {
 		return 0
 	}
 	if strings.TrimSpace(testUrl) == "" {
-		testUrl = "http://www.gstatic.com/generate_204"
+		testUrl = "https://www.gstatic.com/generate_204"
 	}
 	if timeoutMs <= 0 {
 		timeoutMs = 5000

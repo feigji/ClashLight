@@ -204,29 +204,91 @@ object Clash {
         }
     }
 
+    private val persistOverrideLock = Any()
+
+    @Volatile
+    private var persistOverrideCorrupted: Boolean = false
+
+    fun isPersistOverrideCorrupted(): Boolean = persistOverrideCorrupted
+
     fun queryOverride(slot: OverrideSlot): ConfigurationOverride {
+        if (slot == OverrideSlot.Persist) {
+            synchronized(persistOverrideLock) {
+                return queryOverrideInternal(slot)
+            }
+        }
+        return queryOverrideInternal(slot)
+    }
+
+    private fun queryOverrideInternal(slot: OverrideSlot): ConfigurationOverride {
+        val raw = Bridge.nativeReadOverride(slot.ordinal)
         return try {
-            ConfigurationOverrideJson.decodeFromString(
+            val decoded = ConfigurationOverrideJson.decodeFromString(
                 ConfigurationOverride.serializer(),
-                Bridge.nativeReadOverride(slot.ordinal)
+                raw
             )
+            if (slot == OverrideSlot.Persist) {
+                persistOverrideCorrupted = false
+            }
+            decoded
         } catch (e: Exception) {
+            if (slot == OverrideSlot.Persist) {
+                persistOverrideCorrupted = true
+            }
             ConfigurationOverride()
         }
     }
 
-    fun patchOverride(slot: OverrideSlot, configuration: ConfigurationOverride) {
-        Bridge.nativeWriteOverride(
-            slot.ordinal,
-            ConfigurationOverrideJson.encodeToString(
-                ConfigurationOverride.serializer(),
-                configuration
-            )
+    fun patchOverride(slot: OverrideSlot, configuration: ConfigurationOverride): Boolean {
+        val encoded = ConfigurationOverrideJson.encodeToString(
+            ConfigurationOverride.serializer(),
+            configuration
         )
+        if (slot == OverrideSlot.Persist) {
+            synchronized(persistOverrideLock) {
+                Bridge.nativeWriteOverride(slot.ordinal, encoded)
+                // Re-verify persisted file is now valid JSON and matches what we wrote.
+                // Detects both aborted corrupt-backup writes (stillCorrupted=true) and
+                // atomic write failures on previously valid files (e.g. ENOSPC).
+                val raw = Bridge.nativeReadOverride(slot.ordinal)
+                val decoded = runCatching {
+                    ConfigurationOverrideJson.decodeFromString(
+                        ConfigurationOverride.serializer(),
+                        raw
+                    )
+                }
+                persistOverrideCorrupted = decoded.isFailure
+                if (decoded.isFailure) {
+                    return false
+                }
+                return raw == encoded && decoded.getOrNull() == configuration
+            }
+        }
+        Bridge.nativeWriteOverride(slot.ordinal, encoded)
+        return true
     }
 
-    fun clearOverride(slot: OverrideSlot) {
+    fun clearOverride(slot: OverrideSlot): Boolean {
+        if (slot == OverrideSlot.Persist) {
+            synchronized(persistOverrideLock) {
+                Bridge.nativeClearOverride(slot.ordinal)
+                val raw = Bridge.nativeReadOverride(slot.ordinal)
+                if (raw.trim() == "{}") {
+                    persistOverrideCorrupted = false
+                    return true
+                }
+                val decoded = runCatching {
+                    ConfigurationOverrideJson.decodeFromString(
+                        ConfigurationOverride.serializer(),
+                        raw
+                    )
+                }
+                persistOverrideCorrupted = decoded.isFailure
+                return false
+            }
+        }
         Bridge.nativeClearOverride(slot.ordinal)
+        return true
     }
 
     fun queryConfiguration(): UiConfiguration {

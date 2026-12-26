@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 abstract class Module<E>(val service: Service) {
     private val events: Channel<E> = Channel(Channel.UNLIMITED)
     private val receivers: MutableList<BroadcastReceiver> = mutableListOf()
+    private var closed: Boolean = false
 
     val onEvent: SelectClause1<E>
         get() = events.onReceive
@@ -44,15 +45,58 @@ abstract class Module<E>(val service: Service) {
             }
         }
 
-        if (requireSelf) {
-            service.registerReceiverCompat(receiver, filter, Permissions.RECEIVE_SELF_BROADCASTS, null)
-        } else {
-            service.registerReceiverCompat(receiver, filter)
+        // Guard check + registerReceiverCompat + list tracking under synchronized(receivers).
+        // unregisterReceivers() also performs closed = true, list snapshot/clear, and the
+        // actual onReceive(null, null) + service.unregisterReceiver(...) inside the same lock
+        // so any concurrent caller (e.g. main-thread onDestroy() -> closeReceivers()) blocks
+        // until all previously registered receivers have genuinely been unregistered before
+        // super.onDestroy() runs.
+        // Lock ordering is strictly unidirectional (Module.receivers -> Android LoadedApk/Binder):
+        // BroadcastReceiver.onReceive() only touches channel and never acquires receivers, and
+        // ClashRuntime.modulesLock is always released before calling unregisterReceivers(),
+        // preventing deadlock or callback reentrancy.
+        val registered = synchronized(receivers) {
+            if (closed) {
+                false
+            } else {
+                try {
+                    if (requireSelf) {
+                        service.registerReceiverCompat(
+                            receiver,
+                            filter,
+                            Permissions.RECEIVE_SELF_BROADCASTS,
+                            null
+                        )
+                    } else {
+                        service.registerReceiverCompat(receiver, filter)
+                    }
+                    receivers.add(receiver)
+                    true
+                } catch (e: Throwable) {
+                    channel.close(e)
+                    throw e
+                }
+            }
         }
 
-        receivers.add(receiver)
+        if (!registered) {
+            channel.close()
+        }
 
         return channel
+    }
+
+    fun unregisterReceivers() {
+        synchronized(receivers) {
+            closed = true
+            if (receivers.isEmpty()) return
+            val snapshot = receivers.toList()
+            receivers.clear()
+            snapshot.forEach {
+                runCatching { it.onReceive(null, null) }
+                runCatching { service.unregisterReceiver(it) }
+            }
+        }
     }
 
     suspend fun execute() {
@@ -64,11 +108,7 @@ abstract class Module<E>(val service: Service) {
             run()
         } finally {
             withContext(NonCancellable) {
-                receivers.forEach {
-                    it.onReceive(null, null)
-
-                    service.unregisterReceiver(it)
-                }
+                unregisterReceivers()
 
                 Log.d("$moduleName: destroyed")
             }

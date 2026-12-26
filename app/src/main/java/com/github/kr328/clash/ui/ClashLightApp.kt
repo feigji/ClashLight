@@ -640,6 +640,7 @@ fun ClashLightApp(
                                             sharedRouteOrigin = SidebarDestination.Profiles
                                             navController.navigate(Routes.OVERRIDE_SETTINGS)
                                         },
+                                        onFeedback = viewModel::showFeedback,
                                         onEnsureNodeCounts = viewModel::refreshProfileNodeCounts,
                                         pendingExternalImport = pendingExternalImport,
                                         onConsumeExternalImport = { pendingExternalImport = null },
@@ -725,6 +726,7 @@ fun ClashLightApp(
                                 composable(Routes.DNS_SETTINGS) {
                                     DnsSettingsScreen(
                                         state = state,
+                                        serviceStore = viewModel.serviceStore,
                                         onBack = { navController.popBackStack() },
                                         onSaveOverride = viewModel::savePersistOverride,
                                     )
@@ -752,6 +754,7 @@ fun ClashLightApp(
 
                                 composable(Routes.VPN_SETTINGS) {
                                     VpnSettingsScreen(
+                                        state = state,
                                         serviceStore = viewModel.serviceStore,
                                         onBack = { navController.popBackStack() },
                                         onSavedMessage = { msg -> viewModel.showFeedback(msg) },
@@ -771,10 +774,10 @@ fun ClashLightApp(
                                 composable(Routes.OVERRIDE_SETTINGS) {
                                     OverrideSettingsScreen(
                                         state = state,
+                                        serviceStore = viewModel.serviceStore,
                                         onBack = { navController.popBackStack() },
                                         onSaveOverride = viewModel::savePersistOverride,
                                         onClearOverride = viewModel::clearPersistOverride,
-                                        onFeedback = { msg, isErr -> viewModel.showFeedback(msg, isErr) },
                                     )
                                 }
 
@@ -884,6 +887,7 @@ fun ClashLightApp(
                                             activePageSheet = null
                                             navController.navigate(Routes.OVERRIDE_SETTINGS)
                                         },
+                                        onFeedback = viewModel::showFeedback,
                                         onEnsureNodeCounts = viewModel::refreshProfileNodeCounts,
                                         pendingExternalImport = pendingExternalImport,
                                         onConsumeExternalImport = { pendingExternalImport = null },

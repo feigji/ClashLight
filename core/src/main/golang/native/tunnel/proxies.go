@@ -247,13 +247,7 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp) []*Pro
 				}
 			}
 		}
-		testURL := "https://www.gstatic.com/generate_204"
-		for k := range p.ExtraDelayHistories() {
-			if len(k) > 0 {
-				testURL = k
-				break
-			}
-		}
+		delay := resolveLatestProxyDelay(p)
 		_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)
 
 		result = append(result, &Proxy{
@@ -261,9 +255,37 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp) []*Pro
 			Title:    strings.TrimSpace(title),
 			Subtitle: strings.TrimSpace(subtitle),
 			Type:     p.Type().String(),
-			Delay:    int(p.LastDelayForTestUrl(testURL)),
+			Delay:    delay,
 			IsGroup:  isGroup,
 		})
 	}
 	return result
+}
+
+func resolveLatestProxyDelay(p C.Proxy) int {
+	const defaultTestURL = "https://www.gstatic.com/generate_204"
+	extra := p.ExtraDelayHistories()
+	if len(extra) == 0 {
+		return int(p.LastDelayForTestUrl(defaultTestURL))
+	}
+
+	bestURL := ""
+	var bestTimeUnixNano int64 = -1
+	for k, state := range extra {
+		if len(k) == 0 {
+			continue
+		}
+		var latest int64
+		if len(state.History) > 0 {
+			latest = state.History[len(state.History)-1].Time.UnixNano()
+		}
+		if bestURL == "" || latest > bestTimeUnixNano || (latest == bestTimeUnixNano && k < bestURL) {
+			bestURL = k
+			bestTimeUnixNano = latest
+		}
+	}
+	if bestURL == "" {
+		return int(p.LastDelayForTestUrl(defaultTestURL))
+	}
+	return int(p.LastDelayForTestUrl(bestURL))
 }

@@ -48,6 +48,14 @@ fun Context.sendOverrideChanged() {
     sendBroadcastSelf(intent)
 }
 
+fun Context.sendLogRecordingChanged() {
+    sendBroadcastSelf(Intent(Intents.ACTION_LOG_RECORDING_CHANGED))
+}
+
+fun Context.sendLogsCleared() {
+    sendBroadcastSelf(Intent(Intents.ACTION_LOGS_CLEARED))
+}
+
 fun Context.sendServiceRecreated() {
     sendBroadcastSelf(Intent(Intents.ACTION_SERVICE_RECREATED))
 }

@@ -3,12 +3,16 @@ package app
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-var appVersionName string
-var platformVersion int
-var installedAppsUid = map[int]string{}
+var (
+	appVersionName   string
+	platformVersion  int
+	installedAppsMu  sync.RWMutex
+	installedAppsUid = map[int]string{}
+)
 
 func ApplyVersionName(versionName string) {
 	appVersionName = versionName
@@ -41,11 +45,16 @@ func NotifyInstallAppsChanged(uidList string) {
 		}
 	}
 
+	installedAppsMu.Lock()
 	installedAppsUid = uids
+	installedAppsMu.Unlock()
 }
 
 func QueryAppByUid(uid int) string {
-	return installedAppsUid[uid]
+	installedAppsMu.RLock()
+	name := installedAppsUid[uid]
+	installedAppsMu.RUnlock()
+	return name
 }
 
 func NotifyTimeZoneChanged(name string, offset int) {

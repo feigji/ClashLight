@@ -6,7 +6,7 @@ import com.github.kr328.clash.service.remote.IClashManager
 import com.github.kr328.clash.service.remote.IRemoteService
 import com.github.kr328.clash.service.remote.IProfileManager
 import com.github.kr328.clash.service.remote.wrap
-import com.github.kr328.clash.service.util.cancelAndJoinBlocking
+import kotlinx.coroutines.cancel
 
 class RemoteService : BaseService(), IRemoteService {
     private val binder = this.wrap()
@@ -28,8 +28,8 @@ class RemoteService : BaseService(), IRemoteService {
     override fun onDestroy() {
         super.onDestroy()
 
-        clash?.cancelAndJoinBlocking()
-        profile?.cancelAndJoinBlocking()
+        clash?.cancel()
+        profile?.cancel()
     }
 
     override fun onBind(intent: Intent?): IBinder {

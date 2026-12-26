@@ -74,6 +74,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.kr328.clash.service.ProfileProcessor
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.ui.components.ClashCard
 import com.github.kr328.clash.ui.components.ClashGroupedSection
@@ -128,6 +129,7 @@ fun ProfilesScreen(
     onDeleteProfile: (Profile) -> Unit,
     onOpenFiles: (Profile) -> Unit,
     onOpenOverrides: () -> Unit,
+    onFeedback: (String, Boolean) -> Unit = { _, _ -> },
     onEnsureNodeCounts: () -> Unit = {},
     pendingExternalImport: DeepLinkAction.OpenProfileImport? = null,
     onConsumeExternalImport: () -> Unit = {},
@@ -739,12 +741,23 @@ fun ProfilesScreen(
                 )
             }
 
+            val isActiveAndRunning = state.isRunning &&
+                (target.active || state.activeProfile?.uuid == target.uuid)
+
             ClashCard(cornerRadius = ClashMetrics.RadiusGroupedCard) {
                 DetailActionRow(
                     icon = Icons.Rounded.DeleteOutline,
                     label = "删除配置",
                     tint = ClashColors.StatusRed,
-                    onClick = { dismissAndThen { deleteConfirmTarget = target } },
+                    onClick = {
+                        dismissAndThen {
+                            if (isActiveAndRunning) {
+                                onFeedback(ProfileProcessor.ACTIVE_PROFILE_DELETE_ERROR, true)
+                            } else {
+                                deleteConfirmTarget = target
+                            }
+                        }
+                    },
                 )
             }
         }
@@ -792,7 +805,13 @@ fun ProfilesScreen(
             onDismiss = { deleteConfirmTarget = null },
             onConfirm = {
                 deleteConfirmTarget = null
-                onDeleteProfile(target)
+                val isActiveAndRunning = state.isRunning &&
+                    (target.active || state.activeProfile?.uuid == target.uuid)
+                if (isActiveAndRunning) {
+                    onFeedback(ProfileProcessor.ACTIVE_PROFILE_DELETE_ERROR, true)
+                } else {
+                    onDeleteProfile(target)
+                }
             },
         )
     }

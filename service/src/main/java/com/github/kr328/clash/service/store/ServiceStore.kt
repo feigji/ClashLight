@@ -75,6 +75,16 @@ class ServiceStore(context: Context) {
         defaultValue = emptySet()
     )
 
+    var logRecordingEnabled by store.boolean(
+        key = "log_recording_enabled",
+        defaultValue = false
+    )
+
+    var logRetentionDays by store.int(
+        key = "log_retention_days",
+        defaultValue = 7
+    )
+
     companion object {
         private const val KEY_ALLOW_IPV6 = "allow_ipv6"
         private const val KEY_TUN_STACK_MODE = "tun_stack_mode"
@@ -90,13 +100,14 @@ class ServiceStore(context: Context) {
         /**
          * R14 一次性恢复迁移（v1.1.1 / 211051）：
          *
-         * R12（v1.0.9）与 R13（v1.1.0）故障诊断结论：
-         * 1. 主根因在 Go 侧 core/src/main/golang/native/config/process.go 的 patchInbound()：
-         *    R12 将 cfg.LanAllowedIPs 误置为 nil，导致 mihomo adapter/inbound/ipfilter.go 的
+         * R12（v1.0.9）与 R13（v1.1.0）历史故障诊断结论：
+         * 1. 当时主根因在 Go 侧 core/src/main/golang/native/config/process.go 曾添加的 patchInbound()：
+         *    R12 曾将 cfg.LanAllowedIPs 误置为 nil，导致 mihomo adapter/inbound/ipfilter.go 的
          *    IsRemoteAddrDisAllowed()（prefixesContains(nil, addr) 恒返回 false）拒绝全部默认
          *    HTTP/SOCKS/Mixed 入站连接，直接秒断 Android VPN 本地系统 HTTP 代理（127.x.y.z:port）
-         *    及局域网共享代理；R13 未触及该行，故 1.1.0 真机故障依旧。R14 已恢复为
-         *    config.DefaultRawConfig().LanAllowedIPs（[0.0.0.0/0, ::/0]）。
+         *    及局域网共享代理；R13 未触及该行，故 1.1.0 真机故障依旧。R14 曾将其恢复为
+         *    config.DefaultRawConfig().LanAllowedIPs（[0.0.0.0/0, ::/0]）；R15 已撤除整套
+         *    patchInbound() 剥离逻辑，恢复底子 CMFA 原有行为。
          * 2. R12 同时改动了 allow_ipv6=true、tun_stack_mode="system"；用户在 1.0.9/1.1.0 排障期间
          *    可能反复拨动「允许 IPv6」或切换 TUN 协议栈并已显式落盘，且 1.1.0 设备已置位
          *    r13_hotfix_applied=true。

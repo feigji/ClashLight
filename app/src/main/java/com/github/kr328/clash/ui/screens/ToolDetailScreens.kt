@@ -89,6 +89,7 @@ import com.github.kr328.clash.ui.components.ClashGroupedSection
 import com.github.kr328.clash.ui.components.ClashRowDivider
 import com.github.kr328.clash.ui.components.ClashSegmentedControl
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.components.ClashWarningBannerCard
 import com.github.kr328.clash.ui.components.IosBorderlessTextField
 import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosBounceLazyColumn
@@ -215,9 +216,17 @@ fun LanShareScreen(
                         .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
                 ) {
+                    if (state.persistOverrideCorrupted) {
+                        ClashWarningBannerCard(
+                            title = "覆写文件已损坏",
+                            message = "检测到覆写文件（override.json）无法解析，当前按默认显示并已保留原文件；修改保存前将自动备份原文件，也可前往「配置覆写」清空重置。",
+                            accentColor = ClashColors.StatusRed,
+                        )
+                    }
+
                     // Card 1: 允许局域网连接
                     ClashGroupedSection(
-                        footer = "默认按配置。在这里改只影响覆写层。端口留空或填 0 即关闭；下次连接生效。",
+                        footer = "默认按配置。在这里改只影响覆写层。端口留空或填 0 即关闭；下次连接时生效。",
                     ) {
                         Row(
                             modifier = Modifier
@@ -1355,7 +1364,7 @@ fun ActivityScreen(
         )
         IosOptionSheet(
             title = "日志级别",
-            subtitle = "写入内核覆写层并实时生效；设为「关闭 (Silent)」即停止内核日志输出。",
+            subtitle = "写入内核覆写层，下次连接时生效；设为「关闭 (Silent)」即停止内核日志输出。",
             items = options.map { lv ->
                 IosOptionItem(
                     title = ClashViewModel.localizeKernelLogLevel(lv),

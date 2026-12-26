@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/netip"
 	"strings"
 
 	"github.com/dlclark/regexp2"
@@ -20,7 +18,6 @@ import (
 
 var processors = []processor{
 	patchExternalController, // must before patchOverride, so we only apply ExternalController in Override settings
-	patchInbound,            // must before patchOverride, so subscription inbound/controller/secret/dns.listen are stripped unless set in Override
 	patchOverride,
 	patchGeneral,
 	patchProfile,
@@ -46,109 +43,15 @@ func patchOverride(cfg *config.RawConfig, _ string) error {
 }
 
 func patchExternalController(cfg *config.RawConfig, _ string) error {
-	defaults := config.DefaultRawConfig()
 	cfg.ExternalController = ""
 	cfg.ExternalControllerTLS = ""
-	cfg.ExternalDohServer = ""
-	cfg.ExternalUI = ""
-	cfg.ExternalUIURL = ""
-	cfg.ExternalUIName = ""
-	// Reset to mihomo default (AllowOrigins=["*"], AllowPrivateNetwork=true) so
-	// subscription CORS rules are stripped without breaking web UI private-network access.
-	cfg.ExternalControllerCors = defaults.ExternalControllerCors
 
 	return nil
-}
-
-func patchInbound(cfg *config.RawConfig, _ string) error {
-	defaults := config.DefaultRawConfig()
-	cfg.AllowLan = false
-	cfg.BindAddress = defaults.BindAddress
-	cfg.MixedPort = 0
-	cfg.Port = 0
-	cfg.SocksPort = 0
-	cfg.RedirPort = 0
-	cfg.TProxyPort = 0
-	cfg.ShadowSocksConfig = ""
-	cfg.VmessConfig = ""
-	cfg.Tunnels = nil
-	cfg.TuicServer = config.RawTuicServer{}
-	cfg.DNS.Listen = ""
-	cfg.ExternalControllerUnix = ""
-	cfg.ExternalControllerPipe = ""
-	cfg.Secret = ""
-	cfg.Authentication = []string{}
-	cfg.SkipAuthPrefixes = nil
-	// CRITICAL: Never set LanAllowedIPs to nil/empty!
-	// In mihomo adapter/inbound/ipfilter.go, IsRemoteAddrDisAllowed() returns
-	// isAllowed(ip) && !isDisAllowed(ip), where prefixesContains(nil, ip) is ALWAYS false.
-	// Setting nil causes default HTTP/SOCKS/Mixed listeners (including Android VPN's local
-	// system HTTP proxy 127.x.y.z:port started by TunService.listenHttp) to immediately
-	// close every incoming TCP connection. Reset to DefaultRawConfig().LanAllowedIPs
-	// ([0.0.0.0/0, ::/0]) to strip subscription restrictions while keeping loopback & LAN working.
-	cfg.LanAllowedIPs = defaults.LanAllowedIPs
-	cfg.LanDisAllowedIPs = nil
-	cfg.Listeners = nil
-
-	return nil
-}
-
-func isLoopbackControllerAddr(raw string) bool {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return true
-	}
-	if idx := strings.Index(s, "://"); idx >= 0 {
-		s = s[idx+3:]
-	}
-	if idx := strings.IndexByte(s, '/'); idx >= 0 {
-		s = s[:idx]
-	}
-	if s == "" || strings.HasPrefix(s, ":") {
-		return false
-	}
-	host := s
-	if strings.HasPrefix(s, "[") {
-		if h, _, err := net.SplitHostPort(s); err == nil {
-			host = h
-		} else if closeIdx := strings.IndexByte(s, ']'); closeIdx > 1 {
-			host = s[1:closeIdx]
-		} else {
-			return false
-		}
-	} else if h, _, err := net.SplitHostPort(s); err == nil {
-		host = h
-	}
-	host = strings.TrimSpace(strings.ToLower(host))
-	if host == "" {
-		return false
-	}
-	if host == "localhost" || host == "localhost." {
-		return true
-	}
-	if z := strings.IndexByte(host, '%'); z >= 0 {
-		host = host[:z]
-	}
-	addr, err := netip.ParseAddr(host)
-	if err != nil {
-		return false
-	}
-	return addr.Unmap().IsLoopback()
 }
 
 func patchGeneral(cfg *config.RawConfig, profileDir string) error {
 	cfg.Interface = ""
 	cfg.RoutingMark = 0
-	if strings.TrimSpace(cfg.Secret) == "" {
-		if cfg.ExternalController != "" && !isLoopbackControllerAddr(cfg.ExternalController) {
-			log.Warnln("Cleared non-loopback external-controller without secret")
-			cfg.ExternalController = ""
-		}
-		if cfg.ExternalControllerTLS != "" && !isLoopbackControllerAddr(cfg.ExternalControllerTLS) {
-			log.Warnln("Cleared non-loopback external-controller-tls without secret")
-			cfg.ExternalControllerTLS = ""
-		}
-	}
 	if cfg.ExternalController != "" || cfg.ExternalControllerTLS != "" {
 		cfg.ExternalUI = profileDir + "/ui"
 	}
@@ -167,7 +70,6 @@ func patchDns(cfg *config.RawConfig, _ string) error {
 	if !cfg.DNS.Enable {
 		cfg.DNS = config.DefaultRawConfig().DNS
 		cfg.DNS.Enable = true
-		cfg.DNS.Listen = ""
 		cfg.DNS.NameServer = defaultNameServers
 		cfg.DNS.EnhancedMode = C.DNSFakeIP
 		cfg.DNS.FakeIPRange = defaultFakeIPRange

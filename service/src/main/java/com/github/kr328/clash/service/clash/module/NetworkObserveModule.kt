@@ -98,7 +98,7 @@ class NetworkObserveModule(service: Service) : Module<Network>(service) {
     }
 
     private fun networkToInt(entry: Map.Entry<Network, NetworkInfo>): Int {
-        val capabilities = connectivity.getNetworkCapabilities(entry.key)
+        val capabilities = runCatching { connectivity.getNetworkCapabilities(entry.key) }.getOrNull()
         // calculate priority based on transport type, available state
         // lower value means higher priority
         // wifi > ethernet > usb tethering > bluetooth tethering > cellular > satellite > other

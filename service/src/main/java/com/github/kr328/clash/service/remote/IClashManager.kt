@@ -22,8 +22,9 @@ interface IClashManager {
     suspend fun updateProvider(type: Provider.Type, name: String)
 
     fun queryOverride(slot: Clash.OverrideSlot): ConfigurationOverride
-    fun patchOverride(slot: Clash.OverrideSlot, configuration: ConfigurationOverride)
-    fun clearOverride(slot: Clash.OverrideSlot)
+    fun isPersistOverrideCorrupted(): Boolean
+    fun patchOverride(slot: Clash.OverrideSlot, configuration: ConfigurationOverride): Boolean
+    fun clearOverride(slot: Clash.OverrideSlot): Boolean
 
     fun setLogObserver(observer: ILogObserver?)
 

@@ -60,6 +60,10 @@ class ClashManager(private val context: Context) : IClashManager,
         return Clash.queryOverride(slot)
     }
 
+    override fun isPersistOverrideCorrupted(): Boolean {
+        return Clash.isPersistOverrideCorrupted()
+    }
+
     override fun patchSelector(group: String, name: String): Boolean {
         return Clash.patchSelector(group, name).also {
             val current = store.activeProfile ?: return@also
@@ -72,14 +76,19 @@ class ClashManager(private val context: Context) : IClashManager,
         }
     }
 
-    override fun patchOverride(slot: Clash.OverrideSlot, configuration: ConfigurationOverride) {
-        Clash.patchOverride(slot, configuration)
+    override fun patchOverride(slot: Clash.OverrideSlot, configuration: ConfigurationOverride): Boolean {
+        val persisted = Clash.patchOverride(slot, configuration)
 
-        context.sendOverrideChanged()
+        // Only Session overrides (e.g. outbound mode switch) trigger an immediate reload while running;
+        // Persist overrides are written to disk and take effect on next connection without disconnecting.
+        if (persisted && slot == Clash.OverrideSlot.Session && StatusProvider.serviceRunning) {
+            context.sendOverrideChanged()
+        }
+        return persisted
     }
 
-    override fun clearOverride(slot: Clash.OverrideSlot) {
-        Clash.clearOverride(slot)
+    override fun clearOverride(slot: Clash.OverrideSlot): Boolean {
+        return Clash.clearOverride(slot)
     }
 
     override suspend fun healthCheck(group: String) {

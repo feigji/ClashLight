@@ -24,7 +24,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +43,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Backup
@@ -83,9 +81,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,6 +99,7 @@ import com.github.kr328.clash.ui.components.ClashGroupedSection
 import com.github.kr328.clash.ui.components.ClashRowDivider
 import com.github.kr328.clash.ui.components.ClashSegmentedControl
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.components.ClashWarningBannerCard
 import com.github.kr328.clash.ui.components.IosBorderlessTextField
 import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosBounceLazyColumn
@@ -120,10 +117,9 @@ import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
 import com.github.kr328.clash.ui.state.ClashViewModel
-import com.github.kr328.clash.ui.state.NON_LOOPBACK_SECRET_REQUIRED_MESSAGE
+import com.github.kr328.clash.ui.state.Ipv6CombinationAdvisor
+import com.github.kr328.clash.ui.state.Ipv6MisconfigKind
 import com.github.kr328.clash.ui.state.TrafficFormat
-import com.github.kr328.clash.ui.state.isLoopbackExternalController
-import com.github.kr328.clash.ui.state.requiresSecretForExternalController
 import com.github.kr328.clash.ui.theme.ClashColors
 import com.github.kr328.clash.ui.theme.ClashMetrics
 import com.github.kr328.clash.ui.theme.LocalClashPalette
@@ -698,25 +694,47 @@ private fun drawableToBitmap(drawable: Drawable): Bitmap {
 @Composable
 fun DnsSettingsScreen(
     state: ClashUiState,
+    serviceStore: ServiceStore,
     onBack: () -> Unit,
     onSaveOverride: ((ConfigurationOverride) -> Unit, String) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
     val dns = state.persistOverride.dns
+    val allowIpv6 = remember { serviceStore.allowIpv6 }
 
     var enableOverride by remember(state.persistOverride) { mutableStateOf(dns.enable ?: false) }
     var preferH3 by remember(state.persistOverride) { mutableStateOf(dns.preferH3 ?: false) }
+    var preferH3Touched by remember(state.persistOverride) { mutableStateOf(false) }
     var dnsIpv6 by remember(state.persistOverride) { mutableStateOf(dns.ipv6) }
     var showDnsIpv6Menu by remember { mutableStateOf(false) }
     var useHosts by remember(state.persistOverride) { mutableStateOf(dns.useHosts ?: true) }
+    var useHostsTouched by remember(state.persistOverride) { mutableStateOf(false) }
     var appendSystemDns by remember(state.persistOverride) { mutableStateOf(state.persistOverride.app.appendSystemDns ?: true) }
+    var appendSystemDnsTouched by remember(state.persistOverride) { mutableStateOf(false) }
     var enhancedMode by remember(state.persistOverride) { mutableStateOf(dns.enhancedMode ?: ConfigurationOverride.DnsEnhancedMode.FakeIp) }
+    var enhancedModeTouched by remember(state.persistOverride) { mutableStateOf(false) }
     var nameserversText by remember(state.persistOverride) {
         mutableStateOf(dns.nameServer?.joinToString("\n").orEmpty())
     }
     var fallbackText by remember(state.persistOverride) {
         mutableStateOf(dns.fallback?.joinToString("\n").orEmpty())
+    }
+
+    val dnsIpv6Warnings = remember(
+        allowIpv6,
+        enableOverride,
+        dnsIpv6,
+        state.persistOverride.ipv6,
+        state.activeProfileIpv6Facts,
+    ) {
+        Ipv6CombinationAdvisor.evaluateWarnings(
+            allowIpv6 = allowIpv6,
+            overrideCoreIpv6 = state.persistOverride.ipv6,
+            overrideDnsEnable = if (enableOverride) true else null,
+            overrideDnsIpv6 = if (enableOverride) dnsIpv6 else null,
+            profileFacts = state.activeProfileIpv6Facts,
+        ).filter { it.kind == Ipv6MisconfigKind.DnsAaaaWithoutTunnel }
     }
 
     val enhancedModes = listOf(
@@ -746,8 +764,16 @@ fun DnsSettingsScreen(
                         .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
                 ) {
+                    if (state.persistOverrideCorrupted) {
+                        ClashWarningBannerCard(
+                            title = "覆写文件已损坏",
+                            message = "检测到覆写文件（override.json）无法解析，当前按默认显示并已保留原文件；保存前将自动备份原文件，也可前往「配置覆写」清空重置。",
+                            accentColor = ClashColors.StatusRed,
+                        )
+                    }
+
                     ClashGroupedSection(
-                        footer = "开启后将为所有配置应用下方自定义 DNS 覆写；关闭则完全遵循配置原设。",
+                        footer = "开启后将为所有配置应用下方自定义 DNS 覆写；关闭则完全遵循配置原设。保存后将在下次连接时生效。",
                     ) {
                         IosToggleRow(
                             title = "覆写 DNS",
@@ -763,7 +789,10 @@ fun DnsSettingsScreen(
                                 ClashSegmentedControl(
                                     options = listOf("Fake-IP", "Redir-Host", "普通"),
                                     selectedIndex = enhancedModes.indexOf(enhancedMode).coerceAtLeast(0),
-                                    onSelect = { enhancedMode = enhancedModes[it] },
+                                    onSelect = {
+                                        enhancedMode = enhancedModes[it]
+                                        enhancedModeTouched = true
+                                    },
                                 )
                             }
                         }
@@ -805,7 +834,7 @@ fun DnsSettingsScreen(
                             ClashGroupedRow(
                                 title = "DNS IPv6 解析",
                                 subtitle = "默认跟随配置（内核默认关）；控制是否返回 AAAA 记录",
-                                trailingText = formatIpv6TriState(dnsIpv6),
+                                trailingText = formatTriState(dnsIpv6),
                                 onClick = { showDnsIpv6Menu = true },
                             )
                             ClashRowDivider(startIndent = 16.dp)
@@ -813,23 +842,39 @@ fun DnsSettingsScreen(
                                 title = "优先 HTTP/3 (DoH3)",
                                 subtitle = "对支持 H3 的 DoH 上游优先启用 QUIC",
                                 checked = preferH3,
-                                onCheckedChange = { preferH3 = it },
+                                onCheckedChange = {
+                                    preferH3 = it
+                                    preferH3Touched = true
+                                },
                             )
                             ClashRowDivider(startIndent = 16.dp)
                             IosToggleRow(
                                 title = "启用本地 Hosts 映射",
                                 subtitle = "读取配置中的 hosts 静态绑定",
                                 checked = useHosts,
-                                onCheckedChange = { useHosts = it },
+                                onCheckedChange = {
+                                    useHosts = it
+                                    useHostsTouched = true
+                                },
                             )
                             ClashRowDivider(startIndent = 16.dp)
                             IosToggleRow(
                                 title = "追加系统 DNS",
                                 subtitle = "自动附加当前网络分配的系统 DNS",
                                 checked = appendSystemDns,
-                                onCheckedChange = { appendSystemDns = it },
+                                onCheckedChange = {
+                                    appendSystemDns = it
+                                    appendSystemDnsTouched = true
+                                },
                             )
                         }
+                    }
+
+                    dnsIpv6Warnings.forEach { warning ->
+                        ClashWarningBannerCard(
+                            title = warning.title,
+                            message = warning.message,
+                        )
                     }
 
                     IosPrimaryButton(
@@ -840,23 +885,42 @@ fun DnsSettingsScreen(
                             onSaveOverride({ o ->
                                 o.dns.enable = if (enableOverride) true else null
                                 if (enableOverride) {
-                                    o.dns.enhancedMode = enhancedMode
+                                    if (enhancedModeTouched || o.dns.enhancedMode != null) {
+                                        o.dns.enhancedMode = enhancedMode
+                                    }
                                     o.dns.ipv6 = dnsIpv6
-                                    o.dns.preferH3 = preferH3
-                                    o.dns.useHosts = useHosts
+                                    if (preferH3Touched || o.dns.preferH3 != null) {
+                                        o.dns.preferH3 = preferH3
+                                    }
+                                    if (useHostsTouched || o.dns.useHosts != null) {
+                                        o.dns.useHosts = useHosts
+                                    }
                                     o.dns.nameServer = nsList
                                     o.dns.fallback = fbList
-                                    o.app.appendSystemDns = appendSystemDns
+                                    if (appendSystemDnsTouched || o.app.appendSystemDns != null) {
+                                        o.app.appendSystemDns = appendSystemDns
+                                    }
                                 } else {
-                                    o.dns.enhancedMode = null
-                                    o.dns.ipv6 = null
+                                    // Clear every DNS override subfield so turning off DNS override leaves zero residue
+                                    o.dns.enable = null
                                     o.dns.preferH3 = null
+                                    o.dns.listen = null
+                                    o.dns.ipv6 = null
                                     o.dns.useHosts = null
+                                    o.dns.enhancedMode = null
                                     o.dns.nameServer = null
                                     o.dns.fallback = null
+                                    o.dns.defaultServer = null
+                                    o.dns.fakeIpFilter = null
+                                    o.dns.fakeIPFilterMode = null
+                                    o.dns.nameserverPolicy = null
+                                    o.dns.fallbackFilter.geoIp = null
+                                    o.dns.fallbackFilter.geoIpCode = null
+                                    o.dns.fallbackFilter.ipcidr = null
+                                    o.dns.fallbackFilter.domain = null
                                     o.app.appendSystemDns = null
                                 }
-                            }, "DNS 覆写设置已保存，可在工具 → DNS 查询验证")
+                            }, "DNS 覆写设置已保存，下次连接时生效")
                         },
                     )
 
@@ -901,28 +965,47 @@ fun DnsSettingsScreen(
 @Composable
 fun OverrideSettingsScreen(
     state: ClashUiState,
+    serviceStore: ServiceStore,
     onBack: () -> Unit,
     onSaveOverride: ((ConfigurationOverride) -> Unit, String) -> Unit,
     onClearOverride: () -> Unit,
-    onFeedback: (String, Boolean) -> Unit,
 ) {
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
     val o = state.persistOverride
+    val allowIpv6 = remember { serviceStore.allowIpv6 }
 
+    // Keep nullable tri-state values so opening and saving never pins untouched fields to defaults.
     var ipv6 by remember(o) { mutableStateOf(o.ipv6) }
-    var unifiedDelay by remember(o) { mutableStateOf(o.unifiedDelay ?: true) }
-    var tcpConcurrent by remember(o) { mutableStateOf(o.tcpConcurrent ?: true) }
-    var geodataMode by remember(o) { mutableStateOf(o.geodataMode ?: false) }
-    var snifferEnable by remember(o) { mutableStateOf(o.sniffer.enable ?: false) }
+    var unifiedDelay by remember(o) { mutableStateOf(o.unifiedDelay) }
+    var tcpConcurrent by remember(o) { mutableStateOf(o.tcpConcurrent) }
+    var geodataMode by remember(o) { mutableStateOf(o.geodataMode) }
+    var snifferEnable by remember(o) { mutableStateOf(o.sniffer.enable) }
     var externalController by remember(o) { mutableStateOf(o.externalController.orEmpty()) }
     var secret by remember(o) { mutableStateOf(o.secret.orEmpty()) }
     var logLevel by remember(o) { mutableStateOf<LogMessage.Level?>(o.logLevel) }
-    var findProcessMode by remember(o) { mutableStateOf(o.findProcessMode ?: ConfigurationOverride.FindProcessMode.Strict) }
-    var showIpv6Menu by remember { mutableStateOf(false) }
+    var findProcessMode by remember(o) { mutableStateOf<ConfigurationOverride.FindProcessMode?>(o.findProcessMode) }
+
+    var activeTriStateEditor by remember { mutableStateOf<TriStateOverrideField?>(null) }
     var showLogLevelMenu by remember { mutableStateOf(false) }
     var showProcessMenu by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+
+    val coreIpv6Warnings = remember(
+        allowIpv6,
+        ipv6,
+        state.persistOverride.dns.enable,
+        state.persistOverride.dns.ipv6,
+        state.activeProfileIpv6Facts,
+    ) {
+        Ipv6CombinationAdvisor.evaluateWarnings(
+            allowIpv6 = allowIpv6,
+            overrideCoreIpv6 = ipv6,
+            overrideDnsEnable = state.persistOverride.dns.enable,
+            overrideDnsIpv6 = state.persistOverride.dns.ipv6,
+            profileFacts = state.activeProfileIpv6Facts,
+        ).filter { it.kind == Ipv6MisconfigKind.TunnelWithoutCore }
+    }
 
     Column(
         modifier = Modifier
@@ -945,43 +1028,58 @@ fun OverrideSettingsScreen(
                         .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(ClashMetrics.SpacingSection),
                 ) {
+                    if (state.persistOverrideCorrupted) {
+                        ClashWarningBannerCard(
+                            title = "覆写文件已损坏",
+                            message = "检测到覆写文件（override.json）无法解析，当前按默认显示并已保留原文件；继续保存前将自动备份原文件，也可点按下方「清空全部配置覆写」重置。",
+                            accentColor = ClashColors.StatusRed,
+                        )
+                    }
+
                     ClashGroupedSection(
                         title = "内核行为覆写",
-                        footer = "覆写项会在加载任意配置时合并到运行时参数中。",
+                        footer = "未修改的项保持「跟随配置」不写入覆写。保存后将在下次连接时生效，不会中断当前连接。",
                     ) {
                         ClashGroupedRow(
                             title = "IPv6 流量支持",
                             subtitle = "默认跟随配置（内核默认开）；控制内核处理与转发 IPv6 连接",
-                            trailingText = formatIpv6TriState(ipv6),
-                            onClick = { showIpv6Menu = true },
+                            trailingText = formatTriState(ipv6),
+                            onClick = { activeTriStateEditor = TriStateOverrideField.Ipv6 },
                         )
                         ClashRowDivider(startIndent = 16.dp)
-                        IosToggleRow(
+                        ClashGroupedRow(
                             title = "统一延迟 (Unified Delay)",
                             subtitle = "剔除握手差异，反映更真实的节点延迟",
-                            checked = unifiedDelay,
-                            onCheckedChange = { unifiedDelay = it },
+                            trailingText = formatTriState(unifiedDelay),
+                            onClick = { activeTriStateEditor = TriStateOverrideField.UnifiedDelay },
                         )
                         ClashRowDivider(startIndent = 16.dp)
-                        IosToggleRow(
+                        ClashGroupedRow(
                             title = "TCP 并发连接",
                             subtitle = "对多 IP 目标并发尝试以降低建连时延",
-                            checked = tcpConcurrent,
-                            onCheckedChange = { tcpConcurrent = it },
+                            trailingText = formatTriState(tcpConcurrent),
+                            onClick = { activeTriStateEditor = TriStateOverrideField.TcpConcurrent },
                         )
                         ClashRowDivider(startIndent = 16.dp)
-                        IosToggleRow(
+                        ClashGroupedRow(
                             title = "GeoData 模式",
                             subtitle = "启用 .dat 格式的 GeoIP / GeoSite 规则库",
-                            checked = geodataMode,
-                            onCheckedChange = { geodataMode = it },
+                            trailingText = formatTriState(geodataMode),
+                            onClick = { activeTriStateEditor = TriStateOverrideField.GeodataMode },
                         )
                         ClashRowDivider(startIndent = 16.dp)
-                        IosToggleRow(
+                        ClashGroupedRow(
                             title = "域名嗅探 (Sniffer)",
                             subtitle = "从 TLS / HTTP 流量中还原真实目标域名",
-                            checked = snifferEnable,
-                            onCheckedChange = { snifferEnable = it },
+                            trailingText = formatTriState(snifferEnable),
+                            onClick = { activeTriStateEditor = TriStateOverrideField.SnifferEnable },
+                        )
+                    }
+
+                    coreIpv6Warnings.forEach { warning ->
+                        ClashWarningBannerCard(
+                            title = warning.title,
+                            message = warning.message,
                         )
                     }
 
@@ -994,23 +1092,12 @@ fun OverrideSettingsScreen(
                         ClashRowDivider(startIndent = 16.dp)
                         ClashGroupedRow(
                             title = "进程匹配模式",
-                            trailingText = findProcessMode.name,
+                            trailingText = findProcessMode?.name ?: "跟随配置",
                             onClick = { showProcessMenu = true },
                         )
                     }
 
-                    val trimmedController = externalController.trim()
-                    val trimmedSecret = secret.trim()
-                    val nonLoopbackController = trimmedController.isNotEmpty() && !isLoopbackExternalController(trimmedController)
-
-                    ClashGroupedSection(
-                        title = "外部控制接口 (External Controller)",
-                        footer = if (nonLoopbackController && trimmedSecret.isEmpty()) {
-                            "监听地址为非回环地址时必须设置访问密钥 (Secret)，否则无法保存。"
-                        } else {
-                            "回环地址（如 127.0.0.1:9090、localhost、[::1]）可留空密钥；非回环地址必须设置密钥。"
-                        },
-                    ) {
+                    ClashGroupedSection(title = "外部控制接口 (External Controller)") {
                         IosBorderlessTextField(
                             value = externalController,
                             onValueChange = { externalController = it },
@@ -1027,8 +1114,8 @@ fun OverrideSettingsScreen(
                         IosBorderlessTextField(
                             value = secret,
                             onValueChange = { secret = it },
-                            label = if (nonLoopbackController) "访问密钥 (Secret，必填)" else "访问密钥 (Secret，可选)",
-                            placeholder = if (nonLoopbackController) "请设置访问密钥" else "未设置",
+                            label = "访问密钥 (Secret，可选)",
+                            placeholder = "未设置",
                             singleLine = true,
                             monospace = true,
                         )
@@ -1037,12 +1124,6 @@ fun OverrideSettingsScreen(
                     IosPrimaryButton(
                         text = "保存配置覆写",
                         onClick = {
-                            val cleanController = externalController.trim()
-                            val cleanSecret = secret.trim()
-                            if (requiresSecretForExternalController(cleanController, cleanSecret)) {
-                                onFeedback(NON_LOOPBACK_SECRET_REQUIRED_MESSAGE, true)
-                                return@IosPrimaryButton
-                            }
                             onSaveOverride({ target ->
                                 target.ipv6 = ipv6
                                 target.unifiedDelay = unifiedDelay
@@ -1051,9 +1132,9 @@ fun OverrideSettingsScreen(
                                 target.sniffer.enable = snifferEnable
                                 target.logLevel = logLevel
                                 target.findProcessMode = findProcessMode
-                                target.externalController = cleanController.ifBlank { null }
-                                target.secret = cleanSecret.ifBlank { null }
-                            }, "配置覆写已保存")
+                                target.externalController = externalController.trim().ifBlank { null }
+                                target.secret = secret.trim().ifBlank { null }
+                            }, "配置覆写已保存，下次连接时生效")
                         },
                     )
 
@@ -1062,7 +1143,7 @@ fun OverrideSettingsScreen(
                             icon = Icons.Rounded.DeleteForever,
                             iconColor = ClashColors.StatusRed,
                             title = "清空全部配置覆写",
-                            subtitle = "恢复所有端口、DNS 与内核参数为配置文件默认值",
+                            subtitle = "恢复所有端口、DNS 与内核参数为配置文件默认值，下次连接时生效",
                             showChevron = false,
                             onClick = { showResetConfirm = true },
                         )
@@ -1074,31 +1155,47 @@ fun OverrideSettingsScreen(
         }
     }
 
-    if (showIpv6Menu) {
+    activeTriStateEditor?.let { field ->
+        val currentValue = when (field) {
+            TriStateOverrideField.Ipv6 -> ipv6
+            TriStateOverrideField.UnifiedDelay -> unifiedDelay
+            TriStateOverrideField.TcpConcurrent -> tcpConcurrent
+            TriStateOverrideField.GeodataMode -> geodataMode
+            TriStateOverrideField.SnifferEnable -> snifferEnable
+        }
+        val onUpdate: (Boolean?) -> Unit = { next ->
+            when (field) {
+                TriStateOverrideField.Ipv6 -> ipv6 = next
+                TriStateOverrideField.UnifiedDelay -> unifiedDelay = next
+                TriStateOverrideField.TcpConcurrent -> tcpConcurrent = next
+                TriStateOverrideField.GeodataMode -> geodataMode = next
+                TriStateOverrideField.SnifferEnable -> snifferEnable = next
+            }
+        }
         IosOptionSheet(
-            title = "IPv6 流量支持",
-            subtitle = "跟随配置时不写入该覆写键，沿用配置文件设定（内核默认开启）。",
+            title = field.title,
+            subtitle = field.subtitle,
             items = listOf(
                 IosOptionItem(
                     title = "跟随配置",
-                    subtitle = "不覆写，沿用配置文件或内核默认（开）",
-                    selected = ipv6 == null,
-                    onClick = { ipv6 = null },
+                    subtitle = field.followDescription,
+                    selected = currentValue == null,
+                    onClick = { onUpdate(null) },
                 ),
                 IosOptionItem(
                     title = "开",
-                    subtitle = "强制允许内核处理与转发 IPv6 连接",
-                    selected = ipv6 == true,
-                    onClick = { ipv6 = true },
+                    subtitle = field.onDescription,
+                    selected = currentValue == true,
+                    onClick = { onUpdate(true) },
                 ),
                 IosOptionItem(
                     title = "关",
-                    subtitle = "强制禁用内核 IPv6 处理与转发",
-                    selected = ipv6 == false,
-                    onClick = { ipv6 = false },
+                    subtitle = field.offDescription,
+                    selected = currentValue == false,
+                    onClick = { onUpdate(false) },
                 ),
             ),
-            onDismiss = { showIpv6Menu = false },
+            onDismiss = { activeTriStateEditor = null },
         )
     }
 
@@ -1125,11 +1222,14 @@ fun OverrideSettingsScreen(
     }
 
     if (showProcessMenu) {
+        val options: List<ConfigurationOverride.FindProcessMode?> =
+            listOf(null) + ConfigurationOverride.FindProcessMode.entries
         IosOptionSheet(
             title = "进程匹配模式",
-            items = ConfigurationOverride.FindProcessMode.entries.map { mode ->
+            subtitle = "跟随配置时不写入该覆写键，沿用配置文件设定。",
+            items = options.map { mode ->
                 IosOptionItem(
-                    title = mode.name,
+                    title = mode?.name ?: "跟随配置",
                     selected = findProcessMode == mode,
                     onClick = { findProcessMode = mode },
                 )
@@ -1141,7 +1241,7 @@ fun OverrideSettingsScreen(
     if (showResetConfirm) {
         IosConfirmSheet(
             title = "清空配置覆写",
-            message = "确定清除全部已保存的覆写参数吗？",
+            message = "确定清除全部已保存的覆写参数吗？清空后将在下次连接时生效。",
             confirmText = "清空",
             isDestructive = true,
             onDismiss = { showResetConfirm = false },
@@ -1151,6 +1251,50 @@ fun OverrideSettingsScreen(
             },
         )
     }
+}
+
+private enum class TriStateOverrideField(
+    val title: String,
+    val subtitle: String,
+    val followDescription: String,
+    val onDescription: String,
+    val offDescription: String,
+) {
+    Ipv6(
+        title = "IPv6 流量支持",
+        subtitle = "跟随配置时不写入该覆写键，沿用配置文件设定（内核默认开启）。",
+        followDescription = "不覆写，沿用配置文件或内核默认（开）",
+        onDescription = "强制允许内核处理与转发 IPv6 连接",
+        offDescription = "强制禁用内核 IPv6 处理与转发",
+    ),
+    UnifiedDelay(
+        title = "统一延迟 (Unified Delay)",
+        subtitle = "跟随配置时不写入该覆写键，沿用配置文件设定。",
+        followDescription = "不覆写，沿用配置文件或内核默认",
+        onDescription = "强制启用统一延迟测速",
+        offDescription = "强制关闭统一延迟测速",
+    ),
+    TcpConcurrent(
+        title = "TCP 并发连接",
+        subtitle = "跟随配置时不写入该覆写键，沿用配置文件设定。",
+        followDescription = "不覆写，沿用配置文件或内核默认",
+        onDescription = "强制启用 TCP 并发建连",
+        offDescription = "强制关闭 TCP 并发建连",
+    ),
+    GeodataMode(
+        title = "GeoData 模式",
+        subtitle = "跟随配置时不写入该覆写键，沿用配置文件设定。",
+        followDescription = "不覆写，沿用配置文件或内核默认",
+        onDescription = "强制启用 .dat 格式规则库",
+        offDescription = "强制关闭 .dat 格式规则库",
+    ),
+    SnifferEnable(
+        title = "域名嗅探 (Sniffer)",
+        subtitle = "跟随配置时不写入该覆写键，沿用配置文件设定。",
+        followDescription = "不覆写，沿用配置文件或内核默认",
+        onDescription = "强制启用流量域名嗅探",
+        offDescription = "强制关闭流量域名嗅探",
+    ),
 }
 
 /**
@@ -1226,7 +1370,7 @@ fun BackupRestoreScreen(
     }
 }
 
-private fun formatIpv6TriState(value: Boolean?): String = when (value) {
+private fun formatTriState(value: Boolean?): String = when (value) {
     null -> "跟随配置"
     true -> "开"
     false -> "关"
@@ -1244,7 +1388,6 @@ fun ProfileFilesScreen(
     val palette = LocalClashPalette.current
     val layout = LocalClashAdaptiveLayout.current
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val client = remember(context) { FilesClient(context) }
 

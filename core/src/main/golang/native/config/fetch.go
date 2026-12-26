@@ -41,11 +41,21 @@ type fetchHeader struct {
 	ContentDisposition    string
 }
 
-func openUrl(ctx context.Context, url string) (io.ReadCloser, fetchHeader, error) {
+const (
+	maxConfigDownloadBytes   int64 = 32 * 1024 * 1024
+	maxProviderDownloadBytes int64 = 64 * 1024 * 1024
+)
+
+func openUrl(ctx context.Context, url string, maxBytes int64) (io.ReadCloser, fetchHeader, error) {
 	response, err := clashHttp.HttpRequest(ctx, url, http.MethodGet, http.Header{"User-Agent": {"ClashMetaForAndroid/" + app.VersionName()}}, nil)
 
 	if err != nil {
 		return nil, fetchHeader{}, err
+	}
+
+	if maxBytes > 0 && response.ContentLength > maxBytes {
+		_ = response.Body.Close()
+		return nil, fetchHeader{}, fmt.Errorf("download size %d bytes exceeds limit (%d MB)", response.ContentLength, maxBytes/(1024*1024))
 	}
 
 	return response.Body, fetchHeader{
@@ -60,7 +70,7 @@ func openContent(url string) (io.ReadCloser, error) {
 	return app.OpenContent(url)
 }
 
-func fetch(url *U.URL, file string) (fetchHeader, error) {
+func fetch(url *U.URL, file string, maxBytes int64) (fetchHeader, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
@@ -70,7 +80,7 @@ func fetch(url *U.URL, file string) (fetchHeader, error) {
 
 	switch url.Scheme {
 	case "http", "https":
-		reader, header, err = openUrl(ctx, url.String())
+		reader, header, err = openUrl(ctx, url.String(), maxBytes)
 	case "content":
 		reader, err = openContent(url.String())
 	default:
@@ -83,25 +93,11 @@ func fetch(url *U.URL, file string) (fetchHeader, error) {
 
 	defer reader.Close()
 
-	return header, writeFile(file, reader)
+	return header, writeFileWithLimit(file, reader, maxBytes, 0600)
 }
 
 func writeFile(file string, reader io.Reader) error {
-	_ = os.MkdirAll(P.Dir(file), 0700)
-
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0600)
-	if err != nil {
-		return err
-	}
-
-	defer f.Close()
-
-	_, err = io.Copy(f, reader)
-	if err != nil {
-		_ = os.Remove(file)
-	}
-
-	return err
+	return writeFileWithLimit(file, reader, maxProviderDownloadBytes, 0600)
 }
 
 func parseProfileUpdateInterval(value string) (int64, bool) {
@@ -181,7 +177,7 @@ func FetchAndValid(
 
 		reportStatus(string(bytes))
 
-		header, err := fetch(url, configPath)
+		header, err := fetch(url, configPath, maxConfigDownloadBytes)
 		if err != nil {
 			return err
 		}
@@ -245,7 +241,7 @@ func FetchAndValid(
 			}
 		}
 
-		_, _ = fetch(url, ps)
+		_, _ = fetch(url, ps, maxProviderDownloadBytes)
 	})
 
 	bytes, _ := json.Marshal(&Status{

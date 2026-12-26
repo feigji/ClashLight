@@ -61,6 +61,7 @@ import com.github.kr328.clash.ui.components.ClashGroupedSection
 import com.github.kr328.clash.ui.components.ClashRowDivider
 import com.github.kr328.clash.ui.components.ClashSegmentedControl
 import com.github.kr328.clash.ui.components.ClashTopBar
+import com.github.kr328.clash.ui.components.ClashWarningBannerCard
 import com.github.kr328.clash.ui.components.IosBorderlessTextField
 import com.github.kr328.clash.ui.components.IosBounceColumn
 import com.github.kr328.clash.ui.components.IosPrimaryButton
@@ -69,6 +70,7 @@ import com.github.kr328.clash.ui.components.iosRowClickable
 import com.github.kr328.clash.ui.layout.ClashAdaptiveContainer
 import com.github.kr328.clash.ui.layout.LocalClashAdaptiveLayout
 import com.github.kr328.clash.ui.state.ClashUiState
+import com.github.kr328.clash.ui.state.Ipv6CombinationAdvisor
 import com.github.kr328.clash.ui.state.SpeedUnit
 import com.github.kr328.clash.ui.state.TrafficFormat
 import com.github.kr328.clash.ui.theme.ClashAccent
@@ -82,6 +84,7 @@ import java.util.Locale
 
 @Composable
 fun VpnSettingsScreen(
+    state: ClashUiState,
     serviceStore: ServiceStore,
     onBack: () -> Unit,
     onSavedMessage: (String) -> Unit,
@@ -95,6 +98,22 @@ fun VpnSettingsScreen(
     var allowBypass by remember { mutableStateOf(serviceStore.allowBypass) }
     var allowIpv6 by remember { mutableStateOf(serviceStore.allowIpv6) }
     var tunStack by remember { mutableStateOf(serviceStore.tunStackMode) }
+
+    val ipv6Warnings = remember(
+        allowIpv6,
+        state.persistOverride.ipv6,
+        state.persistOverride.dns.enable,
+        state.persistOverride.dns.ipv6,
+        state.activeProfileIpv6Facts,
+    ) {
+        Ipv6CombinationAdvisor.evaluateWarnings(
+            allowIpv6 = allowIpv6,
+            overrideCoreIpv6 = state.persistOverride.ipv6,
+            overrideDnsEnable = state.persistOverride.dns.enable,
+            overrideDnsIpv6 = state.persistOverride.dns.ipv6,
+            profileFacts = state.activeProfileIpv6Facts,
+        )
+    }
 
     val stacks = listOf("mips", "gvisor", "system", "mixed")
     val stackOptions = listOf("MIPS", "gVisor", "System", "Mixed")
@@ -174,6 +193,13 @@ fun VpnSettingsScreen(
                                 serviceStore.allowIpv6 = it
                                 onSavedMessage("已更新 IPv6 设置，下次连接生效")
                             },
+                        )
+                    }
+
+                    ipv6Warnings.forEach { warning ->
+                        ClashWarningBannerCard(
+                            title = warning.title,
+                            message = warning.message,
                         )
                     }
 

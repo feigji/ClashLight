@@ -47,6 +47,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -884,6 +885,67 @@ fun ClashFeedbackBanner(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
             )
+        }
+    }
+}
+
+/**
+ * iOS-style inset-grouped inline warning card used for IPv6 misconfiguration warnings and
+ * corrupted override file notices.
+ */
+@Composable
+fun ClashWarningBannerCard(
+    title: String,
+    message: String,
+    accentColor: Color = ClashColors.StatusOrange,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalClashPalette.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(ClashMetrics.RadiusGroupedCard),
+        color = accentColor.copy(alpha = if (palette.isDark) 0.16f else 0.11f),
+        border = BorderStroke(0.5.dp, accentColor.copy(alpha = 0.35f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accentColor.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = message,
+                    color = palette.textSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.5.sp,
+                )
+            }
         }
     }
 }

@@ -6,10 +6,11 @@ import android.os.IBinder
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.service.clash.clashRuntime
 import com.github.kr328.clash.service.clash.module.*
-import com.github.kr328.clash.service.util.cancelAndJoinBlocking
 import com.github.kr328.clash.service.util.sendClashStarted
 import com.github.kr328.clash.service.util.sendClashStopped
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -31,6 +32,7 @@ class ClashService : BaseService() {
         install(AppListCacheModule(self))
         install(TimeZoneModule(self))
         install(SuspendModule(self))
+        install(LogRecordModule(self))
 
         try {
             while (isActive) {
@@ -50,6 +52,8 @@ class ClashService : BaseService() {
 
                 if (quit) break
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("Create clash runtime: ${e.message}", e)
 
@@ -95,7 +99,8 @@ class ClashService : BaseService() {
 
         sendClashStopped(reason)
 
-        cancelAndJoinBlocking()
+        runtime.closeReceivers()
+        cancel()
 
         Log.i("ClashService destroyed: ${reason ?: "successfully"}")
 

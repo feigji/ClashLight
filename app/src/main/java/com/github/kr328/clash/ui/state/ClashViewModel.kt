@@ -26,10 +26,14 @@ import com.github.kr328.clash.remote.Broadcasts
 import com.github.kr328.clash.remote.FilesClient
 import com.github.kr328.clash.remote.Remote
 import com.github.kr328.clash.remote.StatusClient
+import com.github.kr328.clash.service.ProfileProcessor
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.remote.ILogObserver
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.ProfileNamePolicy
+import com.github.kr328.clash.service.util.sendLogRecordingChanged
+import com.github.kr328.clash.service.util.sendLogsCleared
+import com.github.kr328.clash.service.util.writeFileAtomically
 import com.github.kr328.clash.ui.theme.ClashAccent
 import com.github.kr328.clash.ui.theme.ClashThemeMode
 import com.github.kr328.clash.util.startClashService
@@ -60,15 +64,14 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
-import java.io.OutputStreamWriter
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.Inet4Address
@@ -270,6 +273,8 @@ data class ClashUiState(
     val dnsQueryResult: CoreDnsQueryResult? = null,
     val isQueryingDns: Boolean = false,
     val persistOverride: ConfigurationOverride = ConfigurationOverride(),
+    val persistOverrideCorrupted: Boolean = false,
+    val activeProfileIpv6Facts: ProfileIpv6Facts? = null,
     val providers: List<Provider> = emptyList(),
     val updatingProviders: Set<String> = emptySet(),
     val coreVersion: String = "mihomo",
@@ -393,8 +398,11 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     private val refreshRuntimeStatsGuard = CoalescingRefreshGuard()
     private val proxyGroupsMutex = Mutex()
     private val proxyGroupsGeneration = AtomicLong(0L)
+    private val egressGeneration = AtomicLong(0L)
+    private val activeProfileIpv6Generation = AtomicLong(0L)
     private val proxyDelayRefreshInFlight = AtomicBoolean(false)
     private val persistedLogsLoaded = AtomicBoolean(false)
+    private val notifiedOverrideCorruption = AtomicBoolean(false)
     private val logSequence = AtomicLong(0L)
     private val rulesScreenRefCount = AtomicInteger(0)
 
@@ -405,9 +413,6 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     private var lastRefreshAllElapsedMs: Long = 0L
     private var lastStatusSyncElapsedMs: Long = 0L
 
-    private var activeLogWriterDate: String? = null
-    private var activeLogWriter: BufferedWriter? = null
-    private var activeLogWriterBytes: Long = 0L
     private var logChannel: Channel<LogMessage>? = null
     private var logFlushJob: Job? = null
 
@@ -419,6 +424,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     private val broadcastObserver = object : Broadcasts.Observer {
         override fun onServiceRecreated() {
             proxyGroupsGeneration.incrementAndGet()
+            egressGeneration.incrementAndGet()
             stopTrafficTicker()
             stopLogSubscription()
             egressJob?.cancel()
@@ -459,6 +465,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
         override fun onStopped(cause: String?) {
             proxyGroupsGeneration.incrementAndGet()
+            egressGeneration.incrementAndGet()
             stopTrafficTicker()
             stopLogSubscription()
             egressJob?.cancel()
@@ -517,6 +524,8 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        serviceStore.logRecordingEnabled = prefs.logRecordingEnabled
+        serviceStore.logRetentionDays = prefs.logRetention.days
         Remote.broadcasts.addObserver(broadcastObserver)
         syncInitialStatus()
         pruneExpiredLogsOnly()
@@ -530,9 +539,6 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         Remote.broadcasts.removeObserver(broadcastObserver)
         stopTrafficTicker()
         stopLogSubscription()
-        synchronized(logFileLock) {
-            closeLogWriterLocked()
-        }
         sweepJob?.cancel()
         egressJob?.cancel()
         super.onCleared()
@@ -542,8 +548,11 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         isInForeground = true
         syncInitialStatus()
         refreshAll()
-        if (_state.value.isRunning && _state.value.logRecordingEnabled) {
-            startLogSubscription()
+        if (_state.value.logRecordingEnabled) {
+            pruneAndLoadPersistedLogs(forceReload = true)
+            if (_state.value.isRunning) {
+                startLogSubscription()
+            }
         }
     }
 
@@ -627,14 +636,54 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         refreshProfiles(force = force)
         refreshRulesForActiveProfile(force = force)
         viewModelScope.launch {
-            val sharedOverride = runCatching {
-                withClash { queryOverride(Clash.OverrideSlot.Persist) }
+            val sharedOverridePair = runCatching {
+                withClash {
+                    val o = queryOverride(Clash.OverrideSlot.Persist)
+                    o to isPersistOverrideCorrupted()
+                }
             }.getOrNull()
-            if (sharedOverride != null) {
+            if (sharedOverridePair != null) {
+                val (sharedOverride, corrupted) = sharedOverridePair
                 _state.update { it.copy(persistOverride = sharedOverride) }
+                updatePersistOverrideCorruption(corrupted)
+                refreshClashState(force = force, preloadedOverride = sharedOverride)
+                refreshLanShare(force = force, preloadedOverride = sharedOverride)
+            } else {
+                refreshClashState(force = force)
+                refreshLanShare(force = force)
             }
-            refreshClashState(force = force, preloadedOverride = sharedOverride)
-            refreshLanShare(force = force, preloadedOverride = sharedOverride)
+        }
+    }
+
+    private fun updatePersistOverrideCorruption(corrupted: Boolean) {
+        _state.update { it.copy(persistOverrideCorrupted = corrupted) }
+        if (corrupted) {
+            if (notifiedOverrideCorruption.compareAndSet(false, true)) {
+                showFeedback(OVERRIDE_CORRUPTED_FEEDBACK, isError = true)
+            }
+        } else {
+            notifiedOverrideCorruption.set(false)
+        }
+    }
+
+    private fun refreshActiveProfileIpv6Facts(active: Profile?) {
+        val gen = activeProfileIpv6Generation.incrementAndGet()
+        if (active == null || !active.imported || !active.ageSecretKey.isNullOrBlank()) {
+            _state.update { it.copy(activeProfileIpv6Facts = null) }
+            return
+        }
+        val targetUuid = active.uuid
+        viewModelScope.launch(Dispatchers.IO) {
+            val facts = runCatching {
+                val uri = filesClient.buildDocumentUri("$targetUuid/config.yaml")
+                val text = app.contentResolver.openInputStream(uri)?.use {
+                    readBoundedUtf8Text(it, MAX_CONFIG_READ_BYTES)
+                }
+                Ipv6CombinationAdvisor.parseProfileIpv6Facts(text)
+            }.getOrNull()
+            if (activeProfileIpv6Generation.get() == gen && _state.value.activeProfile?.uuid == targetUuid) {
+                _state.update { it.copy(activeProfileIpv6Facts = facts) }
+            }
         }
     }
 
@@ -678,6 +727,7 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                                 switchingProfileId = null,
                             )
                         }
+                        refreshActiveProfileIpv6Facts(active)
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
                         Log.w("Refresh profiles failed: ${e.message}", e)
@@ -1273,9 +1323,6 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                         flushLogBatch(batch)
                         batch.clear()
                     }
-                    synchronized(logFileLock) {
-                        closeLogWriterLocked()
-                    }
                 }
             }
             nextGen to newChannel
@@ -1342,11 +1389,11 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         persistedLogsLoaded.set(true)
         viewModelScope.launch(Dispatchers.IO) {
             synchronized(logFileLock) {
-                closeLogWriterLocked()
                 File(app.cacheDir, "logs").deleteRecursively()
                 _liveLogs.value = emptyList()
                 persistedLogsLoaded.set(true)
             }
+            app.sendLogsCleared()
             refreshStorageAndGeo()
         }
         showFeedback("已清空日志")
@@ -1381,7 +1428,6 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             if (!forceReload && shouldLoad && persistedLogsLoaded.get()) {
                 return
             }
-            flushLogWriterLocked()
             val dir = File(app.cacheDir, "logs")
             if (!dir.exists()) {
                 if (shouldLoad) {
@@ -1582,86 +1628,58 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun flushLogBatch(batch: List<LogMessage>) {
         if (batch.isEmpty()) return
-        synchronized(logFileLock) {
-            runCatching {
-                val dir = File(app.cacheDir, "logs").apply { mkdirs() }
-                val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                for (log in batch) {
-                    val dateKey = dayFmt.format(log.time)
-                    if (activeLogWriter == null || activeLogWriterDate != dateKey) {
-                        closeLogWriterLocked()
-                        val file = File(dir, "core-$dateKey.log")
-                        activeLogWriterDate = dateKey
-                        activeLogWriterBytes = if (file.exists()) file.length() else 0L
-                        activeLogWriter = BufferedWriter(
-                            OutputStreamWriter(FileOutputStream(file, true), Charsets.UTF_8),
-                            8192,
-                        )
-                    }
-                    if (activeLogWriterBytes >= MAX_DAILY_LOG_BYTES) continue
-                    val safeMsg = log.message.replace('\n', ' ').replace('\r', ' ')
-                    val serialized = "${log.time.time}\t${log.level.name}\t$safeMsg\n"
-                    activeLogWriter?.write(serialized)
-                    activeLogWriterBytes += serialized.toByteArray(Charsets.UTF_8).size
-                }
-                activeLogWriter?.flush()
-            }
-
-            val entries = batch.map { LogEntry(id = logSequence.incrementAndGet(), message = it) }
-            _liveLogs.update { current ->
-                val total = current.size + entries.size
-                if (total > MAX_IN_MEMORY_LOGS) {
-                    val dropCount = total - MAX_IN_MEMORY_LOGS
-                    if (dropCount >= current.size) {
-                        entries.takeLast(MAX_IN_MEMORY_LOGS)
-                    } else {
-                        ArrayList<LogEntry>(MAX_IN_MEMORY_LOGS).apply {
-                            addAll(current.subList(dropCount, current.size))
-                            addAll(entries)
-                        }
-                    }
+        // Disk persistence is handled continuously in :background by LogRecordModule so
+        // backgrounding the UI or turning off the screen never stops log collection.
+        val entries = batch.map { LogEntry(id = logSequence.incrementAndGet(), message = it) }
+        _liveLogs.update { current ->
+            val total = current.size + entries.size
+            if (total > MAX_IN_MEMORY_LOGS) {
+                val dropCount = total - MAX_IN_MEMORY_LOGS
+                if (dropCount >= current.size) {
+                    entries.takeLast(MAX_IN_MEMORY_LOGS)
                 } else {
-                    ArrayList<LogEntry>(total).apply {
-                        addAll(current)
+                    ArrayList<LogEntry>(MAX_IN_MEMORY_LOGS).apply {
+                        addAll(current.subList(dropCount, current.size))
                         addAll(entries)
                     }
                 }
+            } else {
+                ArrayList<LogEntry>(total).apply {
+                    addAll(current)
+                    addAll(entries)
+                }
             }
         }
-    }
-
-    private fun flushLogWriterLocked() {
-        runCatching { activeLogWriter?.flush() }
-    }
-
-    private fun closeLogWriterLocked() {
-        runCatching {
-            activeLogWriter?.flush()
-            activeLogWriter?.close()
-        }
-        activeLogWriter = null
-        activeLogWriterDate = null
-        activeLogWriterBytes = 0L
     }
 
     /**
      * Queries public egress IP through the active VPN tunnel when connected.
-     * When VPN is not running or unreachable, shows "—" (never fabricates data).
+     * Uses a monotonic generation token so stale HTTP responses from prior nodes/sessions
+     * can never overwrite newer state or a disconnected state.
      */
     fun checkEgressIp() {
+        val gen = egressGeneration.incrementAndGet()
         if (!_state.value.isRunning) {
+            egressJob?.cancel()
             _state.update { it.copy(egressIp = EgressIpState()) }
             return
         }
         egressJob?.cancel()
         egressJob = viewModelScope.launch(Dispatchers.IO) {
-            _state.update { it.copy(egressIp = it.egressIp.copy(isChecking = true, error = null)) }
-            val result = fetchEgressIpInfo()
-            _state.update { it.copy(egressIp = result) }
+            _state.update { s ->
+                if (egressGeneration.get() != gen || !s.isRunning) s
+                else s.copy(egressIp = s.egressIp.copy(isChecking = true, error = null))
+            }
+            val result = fetchEgressIpInfo(gen)
+            if (!isActive || egressGeneration.get() != gen) return@launch
+            _state.update { s ->
+                if (egressGeneration.get() != gen || !s.isRunning) s
+                else s.copy(egressIp = result)
+            }
         }
     }
 
-    private fun fetchEgressIpInfo(): EgressIpState {
+    private fun fetchEgressIpInfo(expectedGen: Long): EgressIpState {
         // IPv4-only public endpoints over the active tunnel (same path for Direct/Rule/Global)
         val endpoints = listOf(
             "https://api4.ip.sb/geoip" to true,
@@ -1669,6 +1687,9 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             "https://ipv4.icanhazip.com" to false,
         )
         for ((endpoint, isJson) in endpoints) {
+            if (egressGeneration.get() != expectedGen || !_state.value.isRunning) {
+                return EgressIpState()
+            }
             var conn: HttpURLConnection? = null
             try {
                 conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -1840,28 +1861,85 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private data class OutboundModeWriteResult(
+        val saved: Boolean,
+        val persist: ConfigurationOverride,
+        val mode: TunnelState.Mode,
+        val stillCorrupted: Boolean,
+    )
+
     fun setOutboundMode(mode: TunnelState.Mode) {
+        val currentState = _state.value
+        if (currentState.outboundMode == mode && currentState.persistOverride.mode == mode) {
+            return
+        }
+        val previousMode = currentState.outboundMode
+        val running = currentState.isRunning
+        val wasCorrupted = currentState.persistOverrideCorrupted
         _state.update { it.copy(outboundMode = mode) }
         viewModelScope.launch {
             runCatching {
-                withClash {
+                val result = withClash {
                     val persist = queryOverride(Clash.OverrideSlot.Persist)
                     persist.mode = mode
-                    patchOverride(Clash.OverrideSlot.Persist, persist)
+                    val persistSaved = patchOverride(Clash.OverrideSlot.Persist, persist)
+                    val stillCorrupted = isPersistOverrideCorrupted()
+                    if (!persistSaved || stillCorrupted) {
+                        // Do not write Session override when Persist failed to avoid runtime/persist divergence.
+                        val fallbackPersist = queryOverride(Clash.OverrideSlot.Persist)
+                        val fallbackMode = if (running) {
+                            runCatching { queryTunnelState().mode }.getOrNull() ?: previousMode
+                        } else {
+                            fallbackPersist.mode ?: previousMode
+                        }
+                        OutboundModeWriteResult(
+                            saved = false,
+                            persist = fallbackPersist,
+                            mode = fallbackMode,
+                            stillCorrupted = stillCorrupted,
+                        )
+                    } else {
+                        if (running) {
+                            val currentRunningMode = runCatching { queryTunnelState().mode }.getOrNull()
+                            if (currentRunningMode != mode) {
+                                val session = queryOverride(Clash.OverrideSlot.Session)
+                                session.mode = mode
+                                patchOverride(Clash.OverrideSlot.Session, session)
 
-                    val session = queryOverride(Clash.OverrideSlot.Session)
-                    session.mode = mode
-                    patchOverride(Clash.OverrideSlot.Session, session)
-
-                    if (prefs.closeConnectionsOnSwitch && _state.value.isRunning) {
-                        closeAllConnections()
+                                if (prefs.closeConnectionsOnSwitch) {
+                                    closeAllConnections()
+                                }
+                            }
+                        }
+                        OutboundModeWriteResult(
+                            saved = true,
+                            persist = persist,
+                            mode = mode,
+                            stillCorrupted = false,
+                        )
                     }
                 }
-                refreshClashState(force = true)
-                if (_state.value.isRunning) {
-                    checkEgressIp()
+                if (!result.saved || result.stillCorrupted) {
+                    _state.update { it.copy(outboundMode = result.mode, persistOverride = result.persist) }
+                    updatePersistOverrideCorruption(result.stillCorrupted)
+                    val errorMsg = if (result.stillCorrupted) {
+                        "切换出站模式失败：原覆写文件损坏且未能备份或写入，新模式未保存，请重试或检查存储空间"
+                    } else {
+                        "切换出站模式失败：覆写文件写入未生效，新模式未保存，请重试或检查存储空间"
+                    }
+                    showFeedback(errorMsg, isError = true)
+                    return@runCatching
+                }
+                _state.update { it.copy(outboundMode = result.mode, persistOverride = result.persist) }
+                updatePersistOverrideCorruption(false)
+                if (wasCorrupted) {
+                    showFeedback("原损坏的覆写文件已自动备份，出站模式已更新")
                 }
             }.onFailure {
+                if (it is CancellationException) throw it
+                _state.update { state ->
+                    if (state.outboundMode == mode) state.copy(outboundMode = previousMode) else state
+                }
                 showFeedback("切换出站模式失败：${it.message}", isError = true)
             }
         }
@@ -1933,34 +2011,73 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (groupName in _state.value.testingGroups) return
-        _state.update { it.copy(testingGroups = it.testingGroups + groupName) }
+        val group = _state.value.proxyGroups[groupName]
+        val testableLeaves = group?.proxies
+            ?.filter { isTestableLeafProxy(it) }
+            ?.map { it.name }
+            ?.distinct()
+            .orEmpty()
+        val isAutoGroup = group != null && !group.type.equals("Selector", ignoreCase = true)
+
+        _state.update {
+            it.copy(
+                testingGroups = it.testingGroups + groupName,
+                testingNodes = it.testingNodes + testableLeaves,
+            )
+        }
         viewModelScope.launch {
             try {
-                withClash { healthCheck(groupName) }
+                val url = prefs.delayTestUrl
+                if (testableLeaves.isNotEmpty()) {
+                    val sem = Semaphore(6)
+                    val results = coroutineScope {
+                        testableLeaves.map { proxyName ->
+                            async(Dispatchers.IO) {
+                                sem.withPermit {
+                                    val ms = runCatching {
+                                        withClash { urlTestProxy(proxyName, url, 5000) }
+                                    }.getOrDefault(0)
+                                    proxyName to (if (ms > 0) ms else -1)
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    _state.update { s ->
+                        val nextDelays = s.singleNodeDelays.toMutableMap().apply {
+                            results.forEach { (name, delayMs) -> put(name, delayMs) }
+                        }
+                        s.copy(singleNodeDelays = nextDelays)
+                    }
+                }
+                if (isAutoGroup || testableLeaves.isEmpty()) {
+                    withClash { healthCheck(groupName) }
+                }
                 val updated = withClash { queryProxyGroup(groupName, uiStore.proxySort) }.normalized()
                 proxyGroupsGeneration.incrementAndGet()
                 _state.update { s ->
                     val nextGroups = s.proxyGroups.toMutableMap().apply { put(groupName, updated) }
-                    val clearedSingle = s.singleNodeDelays.toMutableMap().apply {
-                        updated.proxies.forEach { remove(it.name) }
-                    }
                     val (nodeName, nodeDelay) = resolvePrimaryNode(
                         names = s.proxyGroupNames,
                         groups = nextGroups,
                         mode = s.outboundMode,
-                        delays = clearedSingle,
+                        delays = s.singleNodeDelays,
                     )
                     s.copy(
                         proxyGroups = nextGroups,
-                        singleNodeDelays = clearedSingle,
                         primaryNodeName = nodeName,
                         primaryNodeDelay = nodeDelay,
                     )
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 showFeedback("测速失败：${e.message}", isError = true)
             } finally {
-                _state.update { it.copy(testingGroups = it.testingGroups - groupName) }
+                _state.update {
+                    it.copy(
+                        testingGroups = it.testingGroups - groupName,
+                        testingNodes = it.testingNodes - testableLeaves.toSet(),
+                    )
+                }
             }
         }
     }
@@ -2362,13 +2479,26 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteProfile(profile: Profile) {
         viewModelScope.launch {
+            val running = _state.value.isRunning || statusClient.runningStatus() != null
+            val activeUuid = _state.value.activeProfile?.uuid
+                ?: runCatching { withProfile { queryActive()?.uuid } }.getOrNull()
+            if (running && (profile.active || activeUuid == profile.uuid)) {
+                showFeedback(ProfileProcessor.ACTIVE_PROFILE_DELETE_ERROR, isError = true)
+                return@launch
+            }
+
             runCatching {
                 withProfile { delete(profile.uuid) }
                 refreshProfiles(force = true)
                 refreshRulesForActiveProfile(force = true)
                 showFeedback("已删除「${profile.name}」")
             }.onFailure {
-                showFeedback("删除失败：${it.message}", isError = true)
+                val msg = it.message
+                if (msg == ProfileProcessor.ACTIVE_PROFILE_DELETE_ERROR) {
+                    showFeedback(msg, isError = true)
+                } else {
+                    showFeedback("删除失败：${msg ?: "未知错误"}", isError = true)
+                }
             }
         }
     }
@@ -2468,9 +2598,10 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
         bindAddress: String,
         authentication: List<String> = _state.value.lanShare.authentication,
     ) {
+        val wasCorrupted = _state.value.persistOverrideCorrupted
         viewModelScope.launch {
             runCatching {
-                withClash {
+                val (saved, stillCorrupted) = withClash {
                     val o: ConfigurationOverride = queryOverride(Clash.OverrideSlot.Persist)
                     o.allowLan = allowLan
                     val parsedMixed = mixedPort.trim().toIntOrNull()?.takeIf { it in 1..65535 }
@@ -2486,12 +2617,29 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     o.socksPort = parsedSocks
                     o.bindAddress = bindAddress.trim().ifBlank { null }
                     o.authentication = authentication.map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }
-                    patchOverride(Clash.OverrideSlot.Persist, o)
+                    val ok = patchOverride(Clash.OverrideSlot.Persist, o)
+                    ok to isPersistOverrideCorrupted()
                 }
+                updatePersistOverrideCorruption(stillCorrupted)
                 refreshLanShare(force = true)
                 refreshPersistOverride()
-                showFeedback("局域网共享设置已保存，下次连接生效")
+                if (!saved || stillCorrupted) {
+                    val errorMsg = if (stillCorrupted) {
+                        "保存失败：原覆写文件损坏且未能备份或写入，局域网共享设置未保存，请重试或检查存储空间"
+                    } else {
+                        "保存失败：覆写文件写入未生效，局域网共享设置未保存，请重试或检查存储空间"
+                    }
+                    showFeedback(errorMsg, isError = true)
+                    return@runCatching
+                }
+                val msg = if (wasCorrupted && !stillCorrupted) {
+                    "原损坏的覆写文件已自动备份，局域网共享设置已保存，下次连接时生效"
+                } else {
+                    "局域网共享设置已保存，下次连接时生效"
+                }
+                showFeedback(msg)
             }.onFailure {
+                if (it is CancellationException) throw it
                 showFeedback("保存局域网设置失败：${it.message}", isError = true)
             }
         }
@@ -2500,32 +2648,46 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshPersistOverride() {
         viewModelScope.launch {
             runCatching {
-                val o = withClash { queryOverride(Clash.OverrideSlot.Persist) }
+                val (o, corrupted) = withClash {
+                    queryOverride(Clash.OverrideSlot.Persist) to isPersistOverrideCorrupted()
+                }
                 _state.update { it.copy(persistOverride = o) }
+                updatePersistOverrideCorruption(corrupted)
             }
         }
     }
 
-    fun savePersistOverride(transform: (ConfigurationOverride) -> Unit, feedback: String = "覆写配置已保存") {
+    fun savePersistOverride(
+        transform: (ConfigurationOverride) -> Unit,
+        feedback: String = "配置覆写已保存，下次连接时生效",
+    ) {
+        val wasCorrupted = _state.value.persistOverrideCorrupted
         viewModelScope.launch {
             runCatching {
-                val saved = withClash {
+                val (saved, stillCorrupted) = withClash {
                     val current = queryOverride(Clash.OverrideSlot.Persist)
                     transform(current)
-                    if (hasUnsafeExternalController(current)) {
-                        false
-                    } else {
-                        patchOverride(Clash.OverrideSlot.Persist, current)
-                        true
-                    }
+                    val ok = patchOverride(Clash.OverrideSlot.Persist, current)
+                    ok to isPersistOverrideCorrupted()
                 }
-                if (!saved) {
-                    showFeedback(NON_LOOPBACK_SECRET_REQUIRED_MESSAGE, isError = true)
-                    return@launch
-                }
+                updatePersistOverrideCorruption(stillCorrupted)
                 refreshPersistOverride()
                 refreshLanShare(force = true)
-                showFeedback(feedback)
+                if (!saved || stillCorrupted) {
+                    val errorMsg = if (stillCorrupted) {
+                        "保存失败：原覆写文件损坏且未能备份或写入，新设置未保存，请重试或检查存储空间"
+                    } else {
+                        "保存失败：覆写文件写入未生效，新设置未保存，请重试或检查存储空间"
+                    }
+                    showFeedback(errorMsg, isError = true)
+                    return@runCatching
+                }
+                val finalFeedback = if (wasCorrupted && !stillCorrupted) {
+                    "原损坏的覆写文件已自动备份，新设置已保存，下次连接时生效"
+                } else {
+                    feedback
+                }
+                showFeedback(finalFeedback)
             }.onFailure {
                 if (it is CancellationException) throw it
                 showFeedback("保存覆写失败：${it.message}", isError = true)
@@ -2536,11 +2698,25 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     fun clearPersistOverride() {
         viewModelScope.launch {
             runCatching {
-                withClash { clearOverride(Clash.OverrideSlot.Persist) }
+                val (cleared, stillCorrupted) = withClash {
+                    val ok = clearOverride(Clash.OverrideSlot.Persist)
+                    ok to isPersistOverrideCorrupted()
+                }
+                updatePersistOverrideCorruption(stillCorrupted)
                 refreshPersistOverride()
                 refreshLanShare(force = true)
-                showFeedback("已重置全部配置覆写")
+                if (!cleared || stillCorrupted) {
+                    val errorMsg = if (stillCorrupted) {
+                        "清空覆写失败：原损坏的覆写文件未能删除，请重试或检查存储权限"
+                    } else {
+                        "清空覆写失败：覆写文件未能删除，请重试或检查存储权限"
+                    }
+                    showFeedback(errorMsg, isError = true)
+                    return@runCatching
+                }
+                showFeedback("已清空全部配置覆写，下次连接时生效")
             }.onFailure {
+                if (it is CancellationException) throw it
                 showFeedback("重置覆写失败：${it.message}", isError = true)
             }
         }
@@ -2552,10 +2728,10 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                 val clashDir = File(app.filesDir, "clash").apply { mkdirs() }
                 val target = File(clashDir, fileName)
                 app.contentResolver.openInputStream(sourceUri)?.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
+                    writeFileAtomically(target) { output -> input.copyTo(output) }
                 } ?: throw IllegalStateException("无法读取所选文件")
                 refreshStorageAndGeo()
-                showFeedback("已导入 $fileName")
+                showFeedback("已导入 $fileName，下次连接时生效")
             }.onFailure {
                 showFeedback("导入 $fileName 失败：${it.message}", isError = true)
             }
@@ -2594,11 +2770,17 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importBackupFromUri(sourceUri: Uri) {
+        val wasCorrupted = _state.value.persistOverrideCorrupted
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                val raw = app.contentResolver.openInputStream(sourceUri)?.bufferedReader()?.use { it.readText() }
-                    ?: throw IllegalStateException("无法读取备份文件")
-                val payload = json.decodeFromString(BackupPayload.serializer(), raw)
+                val raw = app.contentResolver.openInputStream(sourceUri)?.use {
+                    readBoundedUtf8Text(it, MAX_BACKUP_READ_BYTES)
+                } ?: throw IllegalStateException("无法读取备份文件")
+                val payload = try {
+                    json.decodeFromString(BackupPayload.serializer(), raw)
+                } catch (_: SerializationException) {
+                    throw IllegalArgumentException("备份文件已损坏或格式无效，未更改当前设置")
+                }
                 runCatching { ClashAccent.valueOf(payload.accent) }.getOrNull()?.let { setAccent(it) }
                 runCatching { ClashThemeMode.valueOf(payload.themeMode) }.getOrNull()?.let { setThemeMode(it) }
                 setPureBlackDark(payload.pureBlackDark)
@@ -2608,9 +2790,12 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                 setCloseConnectionsOnSwitch(payload.closeConnectionsOnSwitch)
                 setLogRecordingEnabled(payload.activityRecordingEnabled, silent = true)
                 setLogRetention(LogRetention.fromDays(payload.logRetentionDays), silent = true)
-                val sanitizedOverride = payload.override
-                val clearedUnsafeController = clearUnsafeExternalControllerIfNeeded(sanitizedOverride)
-                withClash { patchOverride(Clash.OverrideSlot.Persist, sanitizedOverride) }
+                val (overrideSaved, stillCorrupted) = withClash {
+                    val ok = patchOverride(Clash.OverrideSlot.Persist, payload.override)
+                    ok to isPersistOverrideCorrupted()
+                }
+                val overrideOk = overrideSaved && !stillCorrupted
+                updatePersistOverrideCorruption(stillCorrupted)
                 refreshPersistOverride()
                 refreshLanShare(force = true)
                 val restore = restoreBackupProfiles(payload.profileUrls)
@@ -2619,7 +2804,18 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                     refreshRulesForActiveProfile(force = true)
                 }
                 val summary = buildString {
-                    append("已恢复备份设置与覆写")
+                    if (overrideOk) {
+                        if (wasCorrupted) {
+                            append("原损坏的覆写文件已自动备份；")
+                        }
+                        append("已恢复备份设置与覆写（下次连接时生效）")
+                    } else {
+                        if (stillCorrupted) {
+                            append("已恢复应用外观等本地设置，但覆写恢复失败：原覆写文件损坏且未能备份或写入，请重试或检查存储空间")
+                        } else {
+                            append("已恢复应用外观等本地设置，但覆写恢复失败：覆写文件写入未生效，请重试或检查存储空间")
+                        }
+                    }
                     if (payload.profileUrls.isNotEmpty()) {
                         append("；订阅重建成功 ${restore.succeeded} 个")
                         append("、跳过 ${restore.skipped} 个（已存在）")
@@ -2629,11 +2825,8 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                             append(restore.failedNames.joinToString("、") { "「$it」" })
                         }
                     }
-                    if (clearedUnsafeController) {
-                        append("；原外部控制非回环监听地址未设访问密钥 (Secret)，已清空该监听地址")
-                    }
                 }
-                showFeedback(summary, isError = restore.failedNames.isNotEmpty())
+                showFeedback(summary, isError = !overrideOk || restore.failedNames.isNotEmpty())
             }.onFailure {
                 if (it is CancellationException) throw it
                 _state.update { state -> state.copy(profileCommitStatus = null) }
@@ -2833,11 +3026,11 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
     fun clearLogsCache() {
         viewModelScope.launch(Dispatchers.IO) {
             synchronized(logFileLock) {
-                closeLogWriterLocked()
                 File(app.cacheDir, "logs").deleteRecursively()
                 _liveLogs.value = emptyList()
                 persistedLogsLoaded.set(true)
             }
+            app.sendLogsCleared()
             File(app.cacheDir, "exports").deleteRecursively()
             refreshStorageAndGeo()
             showFeedback("已清理历史日志缓存")
@@ -2910,7 +3103,9 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
                 exportDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
                 val file = File(exportDir, LogRedactor.suggestedFileName())
                 val content = buildRedactedLogExportText()
-                file.writeText(content, Charsets.UTF_8)
+                writeFileAtomically(file) { output ->
+                    output.write(content.toByteArray(Charsets.UTF_8))
+                }
                 file
             }.onSuccess { file ->
                 withContext(Dispatchers.Main) {
@@ -2962,6 +3157,8 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLogRecordingEnabled(enabled: Boolean, silent: Boolean = false) {
         prefs.logRecordingEnabled = enabled
+        serviceStore.logRecordingEnabled = enabled
+        app.sendLogRecordingChanged()
         _state.update { it.copy(logRecordingEnabled = enabled) }
         if (enabled) {
             ensurePersistedLogsLoaded()
@@ -2977,6 +3174,8 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLogRetention(retention: LogRetention, silent: Boolean = false) {
         prefs.logRetention = retention
+        serviceStore.logRetentionDays = retention.days
+        app.sendLogRecordingChanged()
         _state.update { it.copy(logRetention = retention) }
         pruneAndLoadPersistedLogs(forceReload = true)
         if (!silent) showFeedback("日志保留时长已设为 ${retention.label}")
@@ -2999,22 +3198,19 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setKernelLogLevel(level: LogMessage.Level?) {
         val label = localizeKernelLogLevel(level)
-        val running = _state.value.isRunning
-        val feedback = if (running) {
-            "日志级别已设为「$label」并应用"
-        } else {
-            "日志级别已设为「$label」，下次连接生效"
-        }
         savePersistOverride({ target ->
             target.logLevel = level
-        }, feedback = feedback)
+        }, feedback = "日志级别已设为「$label」，下次连接时生效")
     }
 
     companion object {
         const val PROXY_DELAY_FOLLOW_INTERVAL_MS = 10_000L
+        const val OVERRIDE_CORRUPTED_FEEDBACK =
+            "覆写设置文件（override.json）已损坏，已保留原文件未覆盖，请检查或清空重置。"
         private const val REFRESH_ALL_THROTTLE_MS = 2_000L
         private const val MAX_IN_MEMORY_LOGS = 400
-        private const val MAX_DAILY_LOG_BYTES = 20L * 1024L * 1024L
+        private const val MAX_BACKUP_READ_BYTES = 16 * 1024 * 1024
+        private const val MAX_CONFIG_READ_BYTES = 16 * 1024 * 1024
         private const val LOG_CHANNEL_CAPACITY = 512
         private const val LOG_FLUSH_BATCH_SIZE = 50
         private const val LOG_FLUSH_INTERVAL_MS = 100L
@@ -3074,6 +3270,22 @@ class ClashViewModel(application: Application) : AndroidViewModel(application) {
             FetchStatus.Action.Verifying -> "正在校验配置规则…"
             else -> "正在解析订阅信息…"
         }
+    }
+
+    private fun readBoundedUtf8Text(input: InputStream, maxBytes: Int): String {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalArgumentException("文件体积超过 ${maxBytes / (1024 * 1024)} MB 限制")
+            }
+            out.write(buf, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     private fun dirSize(dir: File): Long {

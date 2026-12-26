@@ -9,6 +9,7 @@ import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.remote.IFetchObserver
 import com.github.kr328.clash.service.remote.IProfileManager
 import com.github.kr328.clash.service.store.ServiceStore
+import com.github.kr328.clash.service.util.copyDirectoryAtomically
 import com.github.kr328.clash.service.util.directoryLastModified
 import com.github.kr328.clash.service.util.generateProfileUUID
 import com.github.kr328.clash.service.util.importedDir
@@ -142,6 +143,10 @@ class ProfileManager(private val context: Context) : IProfileManager,
     }
 
     override suspend fun delete(uuid: UUID) {
+        if (StatusProvider.serviceRunning && store.activeProfile == uuid) {
+            throw IllegalStateException(ProfileProcessor.ACTIVE_PROFILE_DELETE_ERROR)
+        }
+
         ImportedDao().queryByUUID(uuid)?.also {
             ProfileReceiver.cancelNext(context, it)
         }
@@ -220,9 +225,7 @@ class ProfileManager(private val context: Context) : IProfileManager,
         if (!s.exists())
             throw FileNotFoundException("profile $source not found")
 
-        t.deleteRecursively()
-
-        s.copyRecursively(t)
+        copyDirectoryAtomically(s, t)
     }
 
     private suspend fun scheduleUpdate(uuid: UUID, startImmediately: Boolean) {

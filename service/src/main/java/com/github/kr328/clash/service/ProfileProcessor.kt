@@ -12,7 +12,9 @@ import com.github.kr328.clash.service.data.PendingDao
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.remote.IFetchObserver
 import com.github.kr328.clash.service.store.ServiceStore
+import com.github.kr328.clash.service.util.GeoAssetsInitializer
 import com.github.kr328.clash.service.util.ProfileNamePolicy
+import com.github.kr328.clash.service.util.copyDirectoryAtomically
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.service.util.pendingDir
 import com.github.kr328.clash.service.util.processingDir
@@ -25,6 +27,9 @@ import java.util.*
 import java.util.concurrent.TimeUnit
 
 object ProfileProcessor {
+    const val ACTIVE_PROFILE_DELETE_ERROR =
+        "这个配置正在使用，先关闭连接或切换到其他配置，再删除。"
+
     private val profileLock = Mutex()
     private val processLock = Mutex()
 
@@ -53,8 +58,10 @@ object ProfileProcessor {
 
                 profileLock.withLock {
                     if (PendingDao().queryByUUID(snapshot.uuid) == snapshot) {
-                        context.importedDir.resolve(snapshot.uuid.toString()).deleteRecursively()
-                        context.processingDir.copyRecursively(context.importedDir.resolve(snapshot.uuid.toString()))
+                        copyDirectoryAtomically(
+                            context.processingDir,
+                            context.importedDir.resolve(snapshot.uuid.toString())
+                        )
 
                         val old = ImportedDao().queryByUUID(snapshot.uuid)
                         val store = ServiceStore(context)
@@ -121,8 +128,10 @@ object ProfileProcessor {
                 profileLock.withLock {
                     val imported = ImportedDao().queryByUUID(snapshot.uuid)
                     if (imported != null) {
-                        context.importedDir.resolve(snapshot.uuid.toString()).deleteRecursively()
-                        context.processingDir.copyRecursively(context.importedDir.resolve(snapshot.uuid.toString()))
+                        copyDirectoryAtomically(
+                            context.processingDir,
+                            context.importedDir.resolve(snapshot.uuid.toString())
+                        )
 
                         val store = ServiceStore(context)
                         val nextName = resolveAdoptedName(
@@ -179,6 +188,8 @@ object ProfileProcessor {
         force: Boolean,
         callback: IFetchObserver?,
     ): FetchStatus? {
+        GeoAssetsInitializer.awaitReady(context)
+
         var subscriptionInfo: FetchStatus? = null
         var cb = callback
 
@@ -203,9 +214,17 @@ object ProfileProcessor {
     suspend fun delete(context: Context, uuid: UUID) {
         withContext(NonCancellable) {
             profileLock.withLock {
+                val store = ServiceStore(context)
+                if (StatusProvider.serviceRunning && store.activeProfile == uuid) {
+                    throw IllegalStateException(ACTIVE_PROFILE_DELETE_ERROR)
+                }
+
                 ImportedDao().remove(uuid)
                 PendingDao().remove(uuid)
-                ProfileNamePolicy.clearPolicy(ServiceStore(context), uuid)
+                ProfileNamePolicy.clearPolicy(store, uuid)
+                if (store.activeProfile == uuid) {
+                    store.activeProfile = null
+                }
 
                 val pending = context.pendingDir.resolve(uuid.toString())
                 val imported = context.importedDir.resolve(uuid.toString())
