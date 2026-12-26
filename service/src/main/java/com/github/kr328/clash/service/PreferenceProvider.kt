@@ -10,7 +10,7 @@ import rikka.preference.PreferenceProvider
 class PreferenceProvider : PreferenceProvider() {
     override fun onCreatePreference(context: Context): SharedPreferences {
         return context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE).also {
-            ServiceStore.ensureR13HotfixApplied(it)
+            ServiceStore.ensureR14RecoveryApplied(it)
         }
     }
 

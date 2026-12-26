@@ -179,12 +179,13 @@ fun VpnSettingsScreen(
 
                     ClashGroupedSection(
                         title = "TUN 协议栈",
-                        footer = "默认推荐 MIPS；如遇网络兼容问题，可尝试切换 gVisor、System 或 Mixed（下次连接生效）。",
+                        footer = "默认使用 MIPS（MetaCubeX mipstack）；如遇网络兼容问题，可切换 gVisor、System 或 Mixed（下次连接生效）。",
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             ClashSegmentedControl(
                                 options = stackOptions,
-                                selectedIndex = stacks.indexOf(tunStack.lowercase()).let { if (it >= 0) it else 0 },
+                                // Matches Go native/tun/tun.go:20-23 (unknown values fall back to TunSystem -> index 2).
+                                selectedIndex = stacks.indexOf(tunStack.lowercase()).let { if (it >= 0) it else 2 },
                                 onSelect = { idx ->
                                     tunStack = stacks[idx]
                                     serviceStore.tunStackMode = tunStack

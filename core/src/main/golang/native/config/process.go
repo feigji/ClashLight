@@ -46,20 +46,24 @@ func patchOverride(cfg *config.RawConfig, _ string) error {
 }
 
 func patchExternalController(cfg *config.RawConfig, _ string) error {
+	defaults := config.DefaultRawConfig()
 	cfg.ExternalController = ""
 	cfg.ExternalControllerTLS = ""
 	cfg.ExternalDohServer = ""
 	cfg.ExternalUI = ""
 	cfg.ExternalUIURL = ""
 	cfg.ExternalUIName = ""
-	cfg.ExternalControllerCors = config.RawCors{}
+	// Reset to mihomo default (AllowOrigins=["*"], AllowPrivateNetwork=true) so
+	// subscription CORS rules are stripped without breaking web UI private-network access.
+	cfg.ExternalControllerCors = defaults.ExternalControllerCors
 
 	return nil
 }
 
 func patchInbound(cfg *config.RawConfig, _ string) error {
+	defaults := config.DefaultRawConfig()
 	cfg.AllowLan = false
-	cfg.BindAddress = "*"
+	cfg.BindAddress = defaults.BindAddress
 	cfg.MixedPort = 0
 	cfg.Port = 0
 	cfg.SocksPort = 0
@@ -75,7 +79,14 @@ func patchInbound(cfg *config.RawConfig, _ string) error {
 	cfg.Secret = ""
 	cfg.Authentication = []string{}
 	cfg.SkipAuthPrefixes = nil
-	cfg.LanAllowedIPs = nil
+	// CRITICAL: Never set LanAllowedIPs to nil/empty!
+	// In mihomo adapter/inbound/ipfilter.go, IsRemoteAddrDisAllowed() returns
+	// isAllowed(ip) && !isDisAllowed(ip), where prefixesContains(nil, ip) is ALWAYS false.
+	// Setting nil causes default HTTP/SOCKS/Mixed listeners (including Android VPN's local
+	// system HTTP proxy 127.x.y.z:port started by TunService.listenHttp) to immediately
+	// close every incoming TCP connection. Reset to DefaultRawConfig().LanAllowedIPs
+	// ([0.0.0.0/0, ::/0]) to strip subscription restrictions while keeping loopback & LAN working.
+	cfg.LanAllowedIPs = defaults.LanAllowedIPs
 	cfg.LanDisAllowedIPs = nil
 	cfg.Listeners = nil
 
